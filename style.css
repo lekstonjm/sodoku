@@ -1,0 +1,178 @@
+:root {
+  --bg: #0f1420;
+  --panel: #171e2e;
+  --line: #2a3550;
+  --text: #e6ebf5;
+  --muted: #8d98b3;
+  --accent: #5b9dff;
+  --given: #e6ebf5;
+  --user: #7fd1ff;
+  --bad: #ff6b6b;
+  --sel: #ffd166;
+  --peer: #22304d;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+.app {
+  display: flex;
+  height: 100%;
+}
+
+.view {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+#scene, #scene canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+.view-hint {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.panel {
+  width: 340px;
+  flex-shrink: 0;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+h1 { margin: 0; font-size: 22px; }
+
+.timer { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.row { display: flex; gap: 8px; }
+.group { display: flex; flex-direction: column; gap: 8px; }
+.label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+
+button, select {
+  font: inherit;
+  color: var(--text);
+  background: #222b40;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; flex: 1; }
+select { flex: 1; }
+
+.seg button { flex: 1; }
+.seg button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.slice {
+  display: grid;
+  grid-template-columns: repeat(var(--n), 1fr);
+  grid-template-rows: repeat(var(--n), 1fr);
+  aspect-ratio: 1;
+  border: 2px solid var(--muted);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.slice .cell {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 0;
+  background: #1c2436;
+  font-size: 30px;
+  font-weight: 600;
+  color: var(--user);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.slice .cell.bx { border-right: 2px solid var(--muted); }
+.slice .cell.by { border-bottom: 2px solid var(--muted); }
+.slice .cell.given { color: var(--given); background: #252f47; }
+.slice .cell.peer { background: var(--peer); }
+.slice .cell.same { box-shadow: inset 0 0 0 2px #5b9dff66; }
+.slice .cell.bad { color: var(--bad); }
+.slice .cell.sel { background: #4a3f1d; box-shadow: inset 0 0 0 2px var(--sel); }
+
+.slice .notes {
+  position: absolute;
+  inset: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  text-align: center;
+  align-items: center;
+}
+
+.keypad button { flex: 1; font-size: 20px; font-weight: 600; padding: 10px 0; }
+
+.check, .slider { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.slider input { flex: 1; }
+
+.rules { color: var(--muted); font-size: 14px; }
+.rules summary { cursor: pointer; color: var(--text); }
+.rules ul { padding-left: 18px; }
+kbd {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 12px;
+  background: #222b40;
+}
+
+.win {
+  position: fixed;
+  inset: 0;
+  background: #0008;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.win[hidden] { display: none; }
+.win-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 24px 32px;
+  text-align: center;
+  min-width: 260px;
+}
+.win-card h2 { margin-top: 0; }
+
+@media (max-width: 760px) {
+  .app { flex-direction: column; height: auto; min-height: 100%; }
+  .view { height: 52vh; flex: none; }
+  .view-hint { display: none; }
+  .panel { width: 100%; border-left: none; border-top: 1px solid var(--line); overflow: visible; }
+  .slice { max-width: 360px; width: 100%; align-self: center; }
+}
