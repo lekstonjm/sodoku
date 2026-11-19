@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { OrbitControls } from '../vendor/OrbitControls.js';
 import { createRules, generate, conflicts, isSolved } from './engine.js';
 
 const B = 2;
@@ -18,7 +18,8 @@ const state = {
   notesMode: false,
   showAll: false,
   spread: 1.5,
-  startTime: 0,
+  elapsedBase: 0, // temps déjà joué (ms), hors période en cours
+  startTime: 0,   // début de la période en cours (performance.now)
   solved: false,
 };
 
@@ -372,6 +373,7 @@ function input(v) {
   if (!v) state.notes[i] = 0;
   render();
   if (isSolved(rules, state.grid)) win();
+  save();
 }
 
 function newGame() {
@@ -383,9 +385,60 @@ function newGame() {
   state.notes = new Uint16Array(rules.size);
   state.selected = -1;
   state.solved = false;
+  state.elapsedBase = 0;
   state.startTime = performance.now();
   document.getElementById('win').hidden = true;
   render();
+  save();
+}
+
+// ---------- Sauvegarde locale ----------
+const SAVE_KEY = 'sudoku3d-save-v1';
+
+function save() {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify({
+      puzzle: [...state.puzzle],
+      solution: [...state.solution],
+      grid: [...state.grid],
+      notes: [...state.notes],
+      elapsed: elapsed(),
+      solved: state.solved,
+      difficulty: document.getElementById('difficulty').value,
+    }));
+  } catch { /* stockage indisponible : on joue sans sauvegarde */ }
+}
+
+function restore() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVE_KEY));
+    if (!d || d.solved || d.puzzle?.length !== rules.size) return false;
+    state.puzzle = Uint8Array.from(d.puzzle);
+    state.solution = Uint8Array.from(d.solution);
+    state.grid = Uint8Array.from(d.grid);
+    state.notes = Uint16Array.from(d.notes);
+    state.elapsedBase = d.elapsed || 0;
+    state.startTime = performance.now();
+    if (d.difficulty) document.getElementById('difficulty').value = d.difficulty;
+    render();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Le chrono s'arrête quand l'app passe en arrière-plan.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    state.elapsedBase = elapsed();
+    save();
+  } else {
+    state.startTime = performance.now();
+  }
+});
+
+function elapsed() {
+  return state.solved ? state.elapsedBase : state.elapsedBase + (performance.now() - state.startTime);
 }
 
 function fmtTime(ms) {
@@ -394,14 +447,15 @@ function fmtTime(ms) {
 }
 
 function win() {
+  state.elapsedBase = elapsed();
   state.solved = true;
-  const t = fmtTime(performance.now() - state.startTime);
+  const t = fmtTime(state.elapsedBase);
   document.getElementById('win-text').textContent = `Cube résolu en ${t}.`;
   document.getElementById('win').hidden = false;
 }
 
 setInterval(() => {
-  if (!state.solved) document.getElementById('timer').textContent = fmtTime(performance.now() - state.startTime);
+  if (!state.solved && !document.hidden) document.getElementById('timer').textContent = fmtTime(elapsed());
 }, 500);
 
 // ---------- Contrôles ----------
@@ -457,5 +511,9 @@ window.addEventListener('keydown', (e) => {
 
 layoutCells();
 resize();
-newGame();
+if (!restore()) newGame();
 animate();
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('Service worker non enregistré', err));
+}
