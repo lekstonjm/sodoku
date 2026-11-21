@@ -32,14 +32,15 @@ Une PWA doit être servie en **HTTPS** (ou sur `localhost`).
 - Android / Chrome : menu ⋮ → « Installer l'application ».
 - iPhone / Safari : Partager → « Sur l'écran d'accueil ».
 
-Le service worker (`sw.js`) met tout en cache au premier chargement. Les mises à jour sont
-récupérées en arrière-plan et prises en compte au lancement suivant. Pour qu'une nouvelle
-version de `sw.js` soit détectée rapidement, ne pas le mettre en cache côté serveur :
+Le service worker (`sw.js`) passe par le réseau quand il est disponible (donc toujours la
+dernière version) et se rabat sur son cache hors ligne. Côté serveur, mieux vaut empêcher
+la mise en cache des fichiers, pour que Cloudflare ne serve pas un mélange d'anciens et de
+nouveaux fichiers :
 
 ```nginx
-location = /sw.js {
-    add_header Cache-Control "no-cache";
-}
+# dans le bloc server du jeu : le navigateur et Cloudflare revalident
+# chaque fichier, pour ne jamais mélanger deux versions du jeu
+add_header Cache-Control "no-cache";
 ```
 
 ## Organisation

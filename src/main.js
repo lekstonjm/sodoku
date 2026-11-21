@@ -98,6 +98,11 @@ const crossTex = () => texture('cross', (ctx) => {
   ctx.lineWidth = 14;
   ctx.stroke();
 });
+const axisTex = (name, color) => texture(`axis${name}`, (ctx) => {
+  ctx.font = 'bold 90px system-ui, sans-serif';
+  ctx.fillStyle = color;
+  ctx.fillText(name, 64, 70);
+});
 const dotTex = () => texture('dot', (ctx) => {
   ctx.fillStyle = '#000a';
   ctx.beginPath(); ctx.arc(64, 64, 16, 0, Math.PI * 2); ctx.fill();
@@ -182,6 +187,32 @@ function createCubeView() {
     new THREE.LineBasicMaterial({ color: 0x5b9dff, transparent: true, opacity: 0.35 }),
   );
   root.add(outline);
+
+  // Axes X / Y / Z partant d'un coin du cube.
+  const axes = new THREE.Group();
+  root.add(axes);
+  function buildAxes() {
+    axes.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    axes.clear();
+    const half = extent + 0.25;
+    const o = new THREE.Vector3(-half, -half, half);
+    for (const [name, dir, color] of [
+      ['X', new THREE.Vector3(1, 0, 0), '#ff7b7b'],
+      ['Y', new THREE.Vector3(0, 1, 0), '#7bff9a'],
+      ['Z', new THREE.Vector3(0, 0, -1), '#7bb8ff'],
+    ]) {
+      const end = o.clone().addScaledVector(dir, half * 2 + 0.5);
+      axes.add(new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([o, end]),
+        new THREE.LineBasicMaterial({ color }),
+      ));
+      const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: axisTex(name, color), transparent: true, depthTest: false }));
+      label.renderOrder = 4;
+      label.position.copy(end).addScaledVector(dir, 0.35);
+      label.scale.set(0.55, 0.55, 1);
+      axes.add(label);
+    }
+  }
   const selBox = new THREE.LineSegments(
     new THREE.EdgesGeometry(new THREE.BoxGeometry(0.92, 0.92, 0.92)),
     new THREE.LineBasicMaterial({ color: 0xffd166 }),
@@ -202,6 +233,7 @@ function createCubeView() {
     }
     extent = coord(n - 1, spread) + cellSize / 2;
     outline.scale.setScalar(extent * 2 + 0.25);
+    buildAxes();
   }
 
   function style() {
@@ -216,7 +248,7 @@ function createCubeView() {
       mesh.material.color.copy(cellColor(i, isPeer));
       mesh.material.emissive.copy(i === sel ? C.sel : tmp.setHex(0));
       const op = {
-        all: v ? (settings.colors ? 0.8 : 0.6) : big ? 0.07 : 0.14,
+        all: v ? (settings.colors ? 0.85 : 0.75) : big ? 0.08 : 0.2,
         sel: 1,
         peer: v ? 0.9 : 0.32,
         far: v ? (big ? 0.12 : 0.22) : big ? 0.03 : 0.06,
@@ -250,7 +282,7 @@ function createCubeView() {
 
   return {
     cells, layout, style, move,
-    radius: () => extent * Math.sqrt(3) + 0.3,
+    radius: () => (extent + 0.6) * Math.sqrt(3),
     cameraDir: new THREE.Vector3(6.5, 5.5, 8.5).normalize(),
     hasSpread: true,
   };
