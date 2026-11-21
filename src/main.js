@@ -1,517 +1,709 @@
 import * as THREE from 'three';
 import { OrbitControls } from '../vendor/OrbitControls.js';
-import { createRules, generate, conflicts, isSolved } from './engine.js';
+import { conflicts, isSolved } from './engine.js';
+import { MODES, DIFFICULTIES } from './modes.js';
 
-const B = 2;
-const rules = createRules(B);
-const N = rules.n;
-
-// ---------- État du jeu ----------
-const state = {
-  puzzle: new Uint8Array(rules.size),
-  solution: new Uint8Array(rules.size),
-  grid: new Uint8Array(rules.size),
-  notes: new Uint16Array(rules.size),
-  selected: -1,
-  axis: 'z',
-  layer: 0,
-  notesMode: false,
-  showAll: false,
-  spread: 1.5,
-  elapsedBase: 0, // temps déjà joué (ms), hors période en cours
-  startTime: 0,   // début de la période en cours (performance.now)
-  solved: false,
+// ---------- Réglages ----------
+const COLOR_SETS = {
+  4: ['#ff4d5e', '#ffd23f', '#3ddc84', '#4d8dff'],
+  9: ['#ff4d5e', '#ff9a3c', '#ffe14d', '#3ddc84', '#3fe0e8', '#4d7dff', '#a45cff', '#ff6ad5', '#f2f2f2'],
+};
+const COLOR_NAMES = {
+  4: ['rouge', 'jaune', 'vert', 'bleu'],
+  9: ['rouge', 'orange', 'jaune', 'vert', 'cyan', 'bleu', 'violet', 'rose', 'blanc'],
 };
 
-// Correspondance entre une case (u, v) de la tranche 2D et la case du cube.
-// Les orientations sont choisies pour que la vue 2D corresponde à ce qu'on
-// voit du cube depuis la caméra par défaut.
-function sliceToCell(axis, layer, col, row) {
-  switch (axis) {
-    case 'z': return rules.index(col, N - 1 - row, layer);         // vue de face
-    case 'y': return rules.index(col, layer, N - 1 - row);         // vue de dessus
-    case 'x': return rules.index(layer, N - 1 - row, col);         // vue de droite
-  }
-}
-function cellToSlice(axis, i) {
-  const [x, y, z] = rules.coords(i);
-  switch (axis) {
-    case 'z': return { layer: z, col: x, row: N - 1 - y };
-    case 'y': return { layer: y, col: x, row: N - 1 - z };
-    case 'x': return { layer: x, col: z, row: N - 1 - y };
-  }
-}
-const axisOf = (i, axis) => rules.coords(i)['xyz'.indexOf(axis)];
+const SETTINGS_KEY = 'sudoku3d-settings-v2';
+const settings = Object.assign(
+  { mode: 'cube4', difficulty: 'medium', colors: false, spread: { cube4: 1.5, cube9: 1.25 } },
+  readJSON(SETTINGS_KEY),
+);
+function saveSettings() { writeJSON(SETTINGS_KEY, settings); }
 
-// ---------- Scène 3D ----------
+function readJSON(key) {
+  try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
+}
+function writeJSON(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* stockage indisponible */ }
+}
+
+// ---------- État ----------
+let rules = null;
+let view = null;
+const game = {
+  puzzle: null, solution: null, grid: null, notes: null,
+  selected: -1, notesMode: false, solved: false,
+  elapsedBase: 0, startTime: 0, history: [], ready: false,
+};
+let badSet = new Set();
+
+// ---------- Scène ----------
 const host = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 host.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0f1420);
-const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
-camera.position.set(6.5, 5.5, 8.5);
-
+scene.background = new THREE.Color(0x0b0f18);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.enablePan = false;
-controls.minDistance = 5;
-controls.maxDistance = 22;
 
-scene.add(new THREE.AmbientLight(0xffffff, 0.7));
-const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5);
 sun.position.set(5, 10, 7);
 scene.add(sun);
+const fill = new THREE.DirectionalLight(0x8fb4ff, 0.5);
+fill.position.set(-6, -4, -5);
+scene.add(fill);
 
-const cubeGeo = new THREE.BoxGeometry(0.78, 0.78, 0.78);
-const cells = [];
 const root = new THREE.Group();
 scene.add(root);
 
-const COLORS = {
-  empty: 0x2a3550,
-  given: 0x46557a,
-  user: 0x1d5f86,
-  bad: 0x8a2e36,
-  peer: 0x31456e,
-};
+let dirty = true;
+const redraw = () => { dirty = true; };
+controls.addEventListener('change', redraw);
 
-const labelCache = new Map();
-function labelTexture(text, color, small = false) {
-  const key = `${text}|${color}|${small}`;
-  if (labelCache.has(key)) return labelCache.get(key);
+// ---------- Textures des étiquettes ----------
+const texCache = new Map();
+function texture(key, draw) {
+  if (texCache.has(key)) return texCache.get(key);
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  if (small) {
-    ctx.font = '600 36px system-ui, sans-serif';
-    for (let v = 1; v <= N; v++) {
-      if (!text.includes(String(v))) continue;
-      const cx = 36 + ((v - 1) % 2) * 56;
-      const cy = 38 + Math.floor((v - 1) / 2) * 54;
-      ctx.fillText(String(v), cx, cy);
-    }
-  } else {
-    ctx.font = 'bold 96px system-ui, sans-serif';
-    ctx.fillText(text, 64, 70);
-  }
+  draw(ctx);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  labelCache.set(key, tex);
+  tex.anisotropy = 4;
+  texCache.set(key, tex);
   return tex;
 }
-
-for (let i = 0; i < rules.size; i++) {
-  const mat = new THREE.MeshStandardMaterial({
-    color: COLORS.empty, transparent: true, roughness: 0.5, metalness: 0.05,
+const digitTex = (v, color) => texture(`d${v}${color}`, (ctx) => {
+  ctx.font = 'bold 92px system-ui, sans-serif';
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = '#0008';
+  ctx.strokeText(String(v), 64, 70);
+  ctx.fillStyle = color;
+  ctx.fillText(String(v), 64, 70);
+});
+const crossTex = () => texture('cross', (ctx) => {
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#000a';
+  ctx.lineWidth = 26;
+  ctx.beginPath(); ctx.moveTo(34, 34); ctx.lineTo(94, 94); ctx.moveTo(94, 34); ctx.lineTo(34, 94); ctx.stroke();
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 14;
+  ctx.stroke();
+});
+const dotTex = () => texture('dot', (ctx) => {
+  ctx.fillStyle = '#000a';
+  ctx.beginPath(); ctx.arc(64, 64, 16, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(64, 64, 10, 0, Math.PI * 2); ctx.fill();
+});
+function notesTex(mask) {
+  const { b, n } = rules;
+  const colors = settings.colors;
+  return texture(`n${n}-${mask}-${colors}`, (ctx) => {
+    const step = 112 / b;
+    ctx.font = `600 ${Math.round(step * 0.8)}px system-ui, sans-serif`;
+    for (let v = 1; v <= n; v++) {
+      if (!(mask & (1 << (v - 1)))) continue;
+      const cx = 8 + step * ((v - 1) % b) + step / 2;
+      const cy = 8 + step * Math.floor((v - 1) / b) + step / 2;
+      if (colors) {
+        ctx.fillStyle = COLOR_SETS[n][v - 1];
+        ctx.beginPath(); ctx.arc(cx, cy, step * 0.3, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = '#c3cce0';
+        ctx.fillText(String(v), cx, cy + 3);
+      }
+    }
   });
-  const mesh = new THREE.Mesh(cubeGeo, mat);
-  mesh.userData.index = i;
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false }));
-  sprite.scale.set(0.72, 0.72, 1);
-  sprite.renderOrder = 2;
-  mesh.add(sprite);
-  root.add(mesh);
-  cells.push({ mesh, sprite });
 }
 
-const selBox = new THREE.LineSegments(
-  new THREE.EdgesGeometry(new THREE.BoxGeometry(0.9, 0.9, 0.9)),
-  new THREE.LineBasicMaterial({ color: 0xffd166 }),
-);
-selBox.renderOrder = 3;
-root.add(selBox);
+// ---------- Couleurs des cases ----------
+const C = {
+  empty: new THREE.Color(0x2a3550),
+  emptyPeer: new THREE.Color(0x3a5486),
+  given: new THREE.Color(0x4a5a80),
+  user: new THREE.Color(0x1d6a96),
+  bad: new THREE.Color(0xa8323e),
+  sel: new THREE.Color(0x6b5a1c),
+};
+const tmp = new THREE.Color();
 
-const sliceFrame = new THREE.LineSegments(
-  new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
-  new THREE.LineBasicMaterial({ color: 0x5b9dff, transparent: true, opacity: 0.8 }),
-);
-root.add(sliceFrame);
+function cellColor(i, peer) {
+  const v = game.grid[i];
+  if (settings.colors && v) return tmp.set(COLOR_SETS[rules.n][v - 1]);
+  if (badSet.has(i)) return tmp.copy(C.bad);
+  if (!v) return tmp.copy(peer ? C.emptyPeer : C.empty);
+  return tmp.copy(game.puzzle[i] ? C.given : C.user);
+}
 
-// Axes repères.
-const axesGroup = new THREE.Group();
-root.add(axesGroup);
-function buildAxes() {
-  axesGroup.clear();
-  const half = ((N - 1) / 2) * state.spread + 0.6;
-  const o = new THREE.Vector3(-half, -half, half);
-  const defs = [
-    ['X', new THREE.Vector3(1, 0, 0), '#ff7b7b'],
-    ['Y', new THREE.Vector3(0, 1, 0), '#7bff9a'],
-    ['Z', new THREE.Vector3(0, 0, -1), '#7bb8ff'],
-  ];
-  for (const [name, dir, color] of defs) {
-    const len = half * 2 + 0.4;
-    const end = o.clone().addScaledVector(dir, len);
-    const line = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([o, end]),
-      new THREE.LineBasicMaterial({ color }),
-    );
-    axesGroup.add(line);
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTexture(name, color), transparent: true }));
-    s.position.copy(end).addScaledVector(dir, 0.3);
-    s.scale.set(0.5, 0.5, 1);
-    axesGroup.add(s);
+function cellLabel(i) {
+  const v = game.grid[i];
+  const bad = badSet.has(i);
+  if (settings.colors) {
+    if (bad) return crossTex();
+    if (v && game.puzzle[i]) return dotTex();
+    if (!v && game.notes[i]) return notesTex(game.notes[i]);
+    return null;
   }
+  if (v) return digitTex(v, bad ? '#ffc2c2' : game.puzzle[i] ? '#ffffff' : '#bfe9ff');
+  if (game.notes[i]) return notesTex(game.notes[i]);
+  return null;
 }
 
-function layoutCells() {
-  const off = (N - 1) / 2;
+// ---------- Vue cube ----------
+function createCubeView() {
+  const { n, b } = rules;
+  const cellSize = 0.78;
+  const geo = new THREE.BoxGeometry(cellSize, cellSize, cellSize);
+  const cells = [];
   for (let i = 0; i < rules.size; i++) {
-    const [x, y, z] = rules.coords(i);
-    // z de la grille va vers le fond (-Z de three.js) pour coller à la vue 2D.
-    cells[i].mesh.position.set((x - off) * state.spread, (y - off) * state.spread, (off - z) * state.spread);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+      transparent: true, roughness: 0.45, metalness: 0.05, depthWrite: false,
+    }));
+    mesh.userData.index = i;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false }));
+    sprite.scale.set(0.72, 0.72, 1);
+    sprite.renderOrder = 2;
+    mesh.add(sprite);
+    root.add(mesh);
+    cells.push({ mesh, sprite });
   }
-  buildAxes();
+
+  const outline = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+    new THREE.LineBasicMaterial({ color: 0x5b9dff, transparent: true, opacity: 0.35 }),
+  );
+  root.add(outline);
+  const selBox = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(0.92, 0.92, 0.92)),
+    new THREE.LineBasicMaterial({ color: 0xffd166 }),
+  );
+  selBox.renderOrder = 3;
+  root.add(selBox);
+
+  const bandGap = 0.3;
+  const coord = (t, spread) => (t - (n - 1) / 2) * spread + (Math.floor(t / b) - (b - 1) / 2) * bandGap;
+  let extent = 1;
+
+  function layout() {
+    const spread = settings.spread[settings.mode];
+    for (let i = 0; i < rules.size; i++) {
+      const [x, y, z] = rules.coords(i);
+      // z de la grille part vers le fond (-Z de three.js).
+      cells[i].mesh.position.set(coord(x, spread), coord(y, spread), -coord(z, spread));
+    }
+    extent = coord(n - 1, spread) + cellSize / 2;
+    outline.scale.setScalar(extent * 2 + 0.25);
+  }
+
+  function style() {
+    const sel = game.selected;
+    const peers = sel >= 0 ? new Set(rules.peers[sel]) : null;
+    const big = n > 4;
+    for (let i = 0; i < rules.size; i++) {
+      const { mesh, sprite } = cells[i];
+      const v = game.grid[i];
+      const isPeer = peers?.has(i);
+      const level = sel < 0 ? 'all' : i === sel ? 'sel' : isPeer ? 'peer' : 'far';
+      mesh.material.color.copy(cellColor(i, isPeer));
+      mesh.material.emissive.copy(i === sel ? C.sel : tmp.setHex(0));
+      const op = {
+        all: v ? (settings.colors ? 0.8 : 0.6) : big ? 0.07 : 0.14,
+        sel: 1,
+        peer: v ? 0.9 : 0.32,
+        far: v ? (big ? 0.12 : 0.22) : big ? 0.03 : 0.06,
+      }[level];
+      mesh.material.opacity = op;
+      // En mode couleurs, les cases remplies par le joueur sont un peu plus petites.
+      mesh.scale.setScalar(settings.colors && v && !game.puzzle[i] ? 0.7 : 1);
+      sprite.scale.setScalar(settings.colors && v && !game.puzzle[i] ? 1.03 : 0.72);
+
+      const map = cellLabel(i);
+      sprite.visible = !!map;
+      if (map) {
+        sprite.material.map = map;
+        sprite.material.opacity = level === 'far' ? (big ? 0.08 : 0.2) : level === 'all' && big ? 0.55 : 1;
+        sprite.material.needsUpdate = true;
+      }
+    }
+    selBox.visible = sel >= 0;
+    if (sel >= 0) selBox.position.copy(cells[sel].mesh.position);
+  }
+
+  function move(i, key, shift) {
+    let [x, y, z] = rules.coords(i);
+    const clamp = (t) => Math.max(0, Math.min(n - 1, t));
+    if (key === 'ArrowLeft') x--;
+    if (key === 'ArrowRight') x++;
+    if (key === 'ArrowUp') shift ? z++ : y++;
+    if (key === 'ArrowDown') shift ? z-- : y--;
+    return rules.index(clamp(x), clamp(y), clamp(z));
+  }
+
+  return {
+    cells, layout, style, move,
+    radius: () => extent * Math.sqrt(3) + 0.3,
+    cameraDir: new THREE.Vector3(6.5, 5.5, 8.5).normalize(),
+    hasSpread: true,
+  };
 }
 
-// Recule la caméra pour que tout le cube tienne à l'écran, quel que soit le format.
-function fitCamera() {
-  const half = ((N - 1) / 2) * state.spread + 0.5;
-  const radius = half * Math.sqrt(3) * 1.05;
+// ---------- Vue tore ----------
+function createTorusView() {
+  const { n, b, offset } = rules;
+  const R = 3.3, r = 1.3;
+  const gapT = 0.035, gapP = 0.05, seg = 6;
+  const point = (t, p, out) => out.set((R + r * Math.cos(p)) * Math.cos(t), r * Math.sin(p), (R + r * Math.cos(p)) * Math.sin(t));
+  const cells = [];
+  const shade = [];
+  const labelGeo = new THREE.PlaneGeometry(0.6, 0.6);
+
+  for (let i = 0; i < rules.size; i++) {
+    const [u, v] = rules.coords(i);
+    const t0 = (2 * Math.PI * u) / n + gapT, t1 = (2 * Math.PI * (u + 1)) / n - gapT;
+    const p0 = (2 * Math.PI * v) / n + gapP, p1 = (2 * Math.PI * (v + 1)) / n - gapP;
+    const pos = [], idx = [];
+    const P = new THREE.Vector3();
+    for (let a = 0; a <= seg; a++) {
+      for (let c = 0; c <= seg; c++) {
+        point(t0 + ((t1 - t0) * a) / seg, p0 + ((p1 - p0) * c) / seg, P);
+        pos.push(P.x, P.y, P.z);
+      }
+    }
+    for (let a = 0; a < seg; a++) {
+      for (let c = 0; c < seg; c++) {
+        const k = a * (seg + 1) + c;
+        idx.push(k, k + 1, k + seg + 1, k + 1, k + seg + 2, k + seg + 1);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+      roughness: 0.5, metalness: 0.05, side: THREE.DoubleSide,
+    }));
+    mesh.userData.index = i;
+
+    // L'étiquette est plaquée sur la tuile (plan tangent au centre), pas tournée vers la caméra.
+    const tc = (t0 + t1) / 2, pc = (p0 + p1) / 2;
+    const centre = point(tc, pc, new THREE.Vector3());
+    const normal = new THREE.Vector3(Math.cos(pc) * Math.cos(tc), Math.sin(pc), Math.cos(pc) * Math.sin(tc));
+    const sprite = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({
+      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+    }));
+    sprite.position.copy(centre).addScaledVector(normal, 0.04);
+    sprite.userData.normal = normal;
+    mesh.add(sprite);
+    root.add(mesh);
+    cells.push({ mesh, sprite });
+
+    // Damier des blocs (décalés de `offset`), pour qu'on les distingue.
+    const bu = Math.floor(((u - offset + n) % n) / b), bv = Math.floor(((v - offset + n) % n) / b);
+    shade.push((bu + bv) % 2 ? 0.62 : 1.1);
+  }
+
+  function style() {
+    const sel = game.selected;
+    const peers = sel >= 0 ? new Set(rules.peers[sel]) : null;
+    for (let i = 0; i < rules.size; i++) {
+      const { mesh, sprite } = cells[i];
+      const v = game.grid[i];
+      const isPeer = peers?.has(i);
+      mesh.material.color.copy(cellColor(i, isPeer));
+      if (!(settings.colors && v)) mesh.material.color.multiplyScalar(shade[i]);
+      mesh.material.emissive.copy(i === sel ? C.sel : tmp.setHex(0));
+      mesh.material.emissiveIntensity = i === sel ? 1.6 : 1;
+      const map = cellLabel(i);
+      sprite.visible = !!map;
+      if (map) { sprite.material.map = map; sprite.material.needsUpdate = true; }
+    }
+  }
+
+  // Fait tourner chaque étiquette sur sa tuile pour qu'elle reste lisible
+  // (le haut du chiffre suit le haut de l'écran).
+  const camUp = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), basis = new THREE.Matrix4();
+  function orient() {
+    camUp.setFromMatrixColumn(camera.matrixWorld, 1);
+    for (const { sprite } of cells) {
+      const nrm = sprite.userData.normal;
+      up.copy(camUp).addScaledVector(nrm, -camUp.dot(nrm));
+      if (up.lengthSq() < 1e-6) continue;
+      up.normalize();
+      right.crossVectors(up, nrm);
+      sprite.quaternion.setFromRotationMatrix(basis.makeBasis(right, up, nrm));
+    }
+  }
+
+  function move(i, key) {
+    const [u, v] = rules.coords(i);
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[key];
+    return rules.index(u + d[0], v + d[1]);
+  }
+
+  return {
+    cells, layout() {}, style, move, orient,
+    radius: () => R + r + 0.2,
+    cameraDir: new THREE.Vector3(0, 0.9, 1).normalize(),
+    hasSpread: false,
+  };
+}
+
+// ---------- Caméra ----------
+const topbar = document.querySelector('.topbar');
+const bottombar = document.querySelector('.bottombar');
+
+// Cadre la forme dans la zone visible entre les deux barres.
+function fitCamera(resetDirection = false) {
+  const w = window.innerWidth, h = window.innerHeight;
+  const top = topbar.offsetHeight, bottom = bottombar.offsetHeight;
+  const availH = Math.max(100, h - top - bottom);
+  camera.aspect = w / h;
+  camera.setViewOffset(w, h, 0, (bottom - top) / 2, w, h);
+  camera.updateProjectionMatrix();
+
   const vHalf = THREE.MathUtils.degToRad(camera.fov / 2);
-  const hHalf = Math.atan(Math.tan(vHalf) * camera.aspect);
-  const dist = radius / Math.sin(Math.min(vHalf, hHalf));
+  const vVisible = Math.atan(Math.tan(vHalf) * (availH / h));
+  const hHalf = Math.atan(Math.tan(vHalf) * (w / h));
+  const dist = view.radius() / Math.sin(Math.min(vVisible, hHalf));
+  if (resetDirection) camera.position.copy(view.cameraDir);
   camera.position.setLength(dist);
-  controls.maxDistance = dist * 2;
+  controls.minDistance = dist * 0.35;
+  controls.maxDistance = dist * 2.5;
+  redraw();
 }
 
 function resize() {
-  const w = host.clientWidth, h = host.clientHeight;
-  if (!w || !h) return;
-  renderer.setSize(w, h, false);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
-  fitCamera();
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  if (view) fitCamera();
 }
-new ResizeObserver(resize).observe(host);
+window.addEventListener('resize', resize);
 
-// Sélection par clic (en ignorant les glisser-déposer de rotation).
+// ---------- Sélection au toucher ----------
 const raycaster = new THREE.Raycaster();
 let downPos = null;
+let lastTap = null;
 renderer.domElement.addEventListener('pointerdown', (e) => { downPos = [e.clientX, e.clientY]; });
 renderer.domElement.addEventListener('pointerup', (e) => {
-  if (!downPos) return;
+  if (!downPos || !view) return;
   const moved = Math.hypot(e.clientX - downPos[0], e.clientY - downPos[1]);
   downPos = null;
-  if (moved > 6) return;
+  if (moved > 8) return;
   const rect = renderer.domElement.getBoundingClientRect();
-  const p = new THREE.Vector2(
+  raycaster.setFromCamera(new THREE.Vector2(
     ((e.clientX - rect.left) / rect.width) * 2 - 1,
     -((e.clientY - rect.top) / rect.height) * 2 + 1,
-  );
-  raycaster.setFromCamera(p, camera);
-  const hits = raycaster.intersectObjects(cells.map((c) => c.mesh), false);
-  if (!hits.length) return;
-  // On privilégie les cases de la tranche active (les autres sont presque transparentes).
-  const inSlice = hits.find((h) => axisOf(h.object.userData.index, state.axis) === state.layer);
-  const hit = state.showAll ? hits[0] : (inSlice || hits[0]);
-  select(hit.object.userData.index);
+  ), camera);
+  const hits = [...new Set(raycaster.intersectObjects(view.cells.map((c) => c.mesh), false).map((h) => h.object.userData.index))];
+  if (!hits.length) { lastTap = null; select(-1); return; }
+
+  // Toucher de nouveau au même endroit : on passe à la case suivante derrière.
+  let k = 0;
+  if (lastTap && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 14 && hits[0] === lastTap.first) {
+    k = (hits.indexOf(game.selected) + 1) % hits.length;
+  }
+  lastTap = { x: e.clientX, y: e.clientY, first: hits[0] };
+  select(hits[k]);
 });
+
+// ---------- Rendu ----------
+function render() {
+  if (!game.grid) return;
+  badSet = conflicts(rules, game.grid);
+  view.style();
+  renderValues();
+  redraw();
+}
 
 function animate() {
   controls.update();
-  renderer.render(scene, camera);
+  if (dirty) {
+    dirty = false;
+    camera.updateMatrixWorld();
+    view?.orient?.();
+    renderer.render(scene, camera);
+  }
   requestAnimationFrame(animate);
 }
 
-// ---------- Rendu ----------
-let badSet = new Set();
-
-function render3D() {
-  const sel = state.selected;
-  const peers = sel >= 0 ? new Set(rules.peers[sel]) : new Set();
-  for (let i = 0; i < rules.size; i++) {
-    const { mesh, sprite } = cells[i];
-    const v = state.grid[i];
-    const given = !!state.puzzle[i];
-    const bad = badSet.has(i);
-    const inSlice = axisOf(i, state.axis) === state.layer;
-
-    let color = v ? (given ? COLORS.given : COLORS.user) : COLORS.empty;
-    if (peers.has(i) && !v) color = COLORS.peer;
-    if (bad) color = COLORS.bad;
-    mesh.material.color.setHex(color);
-    mesh.material.emissive.setHex(i === sel ? 0x4a3a10 : 0x000000);
-
-    const visible = inSlice || state.showAll;
-    mesh.material.opacity = visible ? (v ? 0.92 : 0.45) : 0.06;
-    mesh.material.depthWrite = visible;
-
-    if (v) {
-      sprite.material.map = labelTexture(String(v), bad ? '#ffb3b3' : given ? '#ffffff' : '#bfe9ff');
-    } else if (state.notes[i]) {
-      let txt = '';
-      for (let k = 1; k <= N; k++) if (state.notes[i] & (1 << (k - 1))) txt += k;
-      sprite.material.map = labelTexture(txt, '#aab4cc', true);
-    } else {
-      sprite.material.map = null;
-    }
-    sprite.visible = !!sprite.material.map;
-    sprite.material.opacity = visible ? 1 : 0.14;
-    sprite.material.needsUpdate = true;
-  }
-
-  if (sel >= 0) {
-    selBox.visible = true;
-    selBox.position.copy(cells[sel].mesh.position);
-  } else {
-    selBox.visible = false;
-  }
-
-  // Cadre de la tranche active.
-  const span = (N - 1) * state.spread + 1.05;
-  const pos = (state.layer - (N - 1) / 2) * state.spread;
-  if (state.axis === 'x') { sliceFrame.scale.set(1.05, span, span); sliceFrame.position.set(pos, 0, 0); }
-  if (state.axis === 'y') { sliceFrame.scale.set(span, 1.05, span); sliceFrame.position.set(0, pos, 0); }
-  if (state.axis === 'z') { sliceFrame.scale.set(span, span, 1.05); sliceFrame.position.set(0, 0, -pos); }
-  sliceFrame.visible = !state.showAll;
-}
-
-const sliceEl = document.getElementById('slice');
-sliceEl.style.setProperty('--n', N);
-const sliceButtons = [];
-for (let row = 0; row < N; row++) {
-  for (let col = 0; col < N; col++) {
+// ---------- Barre de saisie ----------
+const valuesEl = document.getElementById('values');
+function buildValues() {
+  valuesEl.innerHTML = '';
+  const n = rules.n;
+  valuesEl.style.setProperty('--n', n);
+  valuesEl.classList.toggle('many', n > 4);
+  for (let v = 1; v <= n; v++) {
     const btn = document.createElement('button');
-    btn.className = 'cell';
-    if (col % B === B - 1 && col < N - 1) btn.classList.add('bx');
-    if (row % B === B - 1 && row < N - 1) btn.classList.add('by');
-    btn.addEventListener('click', () => select(sliceToCell(state.axis, state.layer, col, row)));
-    sliceEl.appendChild(btn);
-    sliceButtons.push({ btn, col, row });
-  }
-}
-
-function render2D() {
-  const sel = state.selected;
-  const peers = sel >= 0 ? new Set(rules.peers[sel]) : new Set();
-  const selVal = sel >= 0 ? state.grid[sel] : 0;
-  for (const { btn, col, row } of sliceButtons) {
-    const i = sliceToCell(state.axis, state.layer, col, row);
-    const v = state.grid[i];
-    btn.classList.toggle('given', !!state.puzzle[i]);
-    btn.classList.toggle('bad', badSet.has(i));
-    btn.classList.toggle('sel', i === sel);
-    btn.classList.toggle('peer', peers.has(i));
-    btn.classList.toggle('same', !!selVal && v === selVal && i !== sel);
-    if (v) {
-      btn.textContent = v;
-    } else if (state.notes[i]) {
-      btn.textContent = '';
-      const notes = document.createElement('div');
-      notes.className = 'notes';
-      for (let k = 1; k <= N; k++) {
-        const s = document.createElement('span');
-        s.textContent = state.notes[i] & (1 << (k - 1)) ? k : '';
-        notes.appendChild(s);
-      }
-      btn.appendChild(notes);
+    if (settings.colors) {
+      btn.className = 'swatch';
+      btn.style.background = COLOR_SETS[n][v - 1];
+      btn.setAttribute('aria-label', COLOR_NAMES[n][v - 1]);
     } else {
-      btn.textContent = '';
+      btn.textContent = v;
     }
+    btn.addEventListener('click', () => input(v));
+    valuesEl.appendChild(btn);
   }
-
-  document.querySelectorAll('#axis button').forEach((b) => b.classList.toggle('on', b.dataset.axis === state.axis));
-  document.querySelectorAll('#layers button').forEach((b, k) => b.classList.toggle('on', k === state.layer));
 }
 
-function render() {
-  badSet = conflicts(rules, state.grid);
-  render3D();
-  render2D();
+function renderValues() {
+  const n = rules.n;
+  const counts = new Array(n + 1).fill(0);
+  for (const v of game.grid) counts[v]++;
+  const perValue = rules.size / n;
+  const selVal = game.selected >= 0 ? game.grid[game.selected] : 0;
+  [...valuesEl.children].forEach((btn, k) => {
+    btn.classList.toggle('done', counts[k + 1] >= perValue);
+    btn.classList.toggle('active', selVal === k + 1);
+  });
 }
 
 // ---------- Actions ----------
 function select(i) {
-  state.selected = i;
-  state.layer = axisOf(i, state.axis);
+  game.selected = i;
   render();
 }
 
-function setAxis(axis) {
-  state.axis = axis;
-  if (state.selected >= 0) state.layer = axisOf(state.selected, axis);
-  render();
-}
-
-function setLayer(layer) {
-  layer = Math.max(0, Math.min(N - 1, layer));
-  if (state.selected >= 0) {
-    const pos = cellToSlice(state.axis, state.selected);
-    state.selected = sliceToCell(state.axis, layer, pos.col, pos.row);
-  }
-  state.layer = layer;
-  render();
-}
-
-function moveSelection(dc, dr) {
-  if (state.selected < 0) { select(sliceToCell(state.axis, state.layer, 0, 0)); return; }
-  const pos = cellToSlice(state.axis, state.selected);
-  const col = (pos.col + dc + N) % N;
-  const row = (pos.row + dr + N) % N;
-  select(sliceToCell(state.axis, state.layer, col, row));
+function snapshot() {
+  game.history.push({ grid: Uint8Array.from(game.grid), notes: Uint16Array.from(game.notes) });
+  if (game.history.length > 300) game.history.shift();
 }
 
 function input(v) {
-  const i = state.selected;
-  if (i < 0 || state.puzzle[i] || state.solved) return;
-  if (v && state.notesMode && !state.grid[i]) {
-    state.notes[i] ^= 1 << (v - 1);
+  const i = game.selected;
+  if (!game.ready || i < 0 || game.puzzle[i] || game.solved) return;
+  snapshot();
+  if (v && game.notesMode && !game.grid[i]) {
+    game.notes[i] ^= 1 << (v - 1);
   } else {
-    state.grid[i] = state.grid[i] === v ? 0 : v;
-    if (v) {
-      // Retire automatiquement cette note chez les voisins.
-      for (const j of rules.peers[i]) state.notes[j] &= ~(1 << (v - 1));
-    }
+    game.grid[i] = game.grid[i] === v ? 0 : v;
+    if (game.grid[i]) for (const j of rules.peers[i]) game.notes[j] &= ~(1 << (v - 1));
   }
-  if (!v) state.notes[i] = 0;
+  if (!v) game.notes[i] = 0;
   render();
-  if (isSolved(rules, state.grid)) win();
+  if (isSolved(rules, game.grid)) win();
   save();
 }
 
-function newGame() {
-  const clues = Number(document.getElementById('difficulty').value);
-  const { puzzle, solution } = generate(rules, { clues });
-  state.puzzle = puzzle;
-  state.solution = solution;
-  state.grid = Uint8Array.from(puzzle);
-  state.notes = new Uint16Array(rules.size);
-  state.selected = -1;
-  state.solved = false;
-  state.elapsedBase = 0;
-  state.startTime = performance.now();
-  document.getElementById('win').hidden = true;
+function undo() {
+  const prev = game.history.pop();
+  if (!prev || game.solved) return;
+  game.grid = prev.grid;
+  game.notes = prev.notes;
   render();
   save();
 }
 
-// ---------- Sauvegarde locale ----------
-const SAVE_KEY = 'sudoku3d-save-v1';
-
-function save() {
-  try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify({
-      puzzle: [...state.puzzle],
-      solution: [...state.solution],
-      grid: [...state.grid],
-      notes: [...state.notes],
-      elapsed: elapsed(),
-      solved: state.solved,
-      difficulty: document.getElementById('difficulty').value,
-    }));
-  } catch { /* stockage indisponible : on joue sans sauvegarde */ }
+function setNotesMode(on) {
+  game.notesMode = on;
+  document.getElementById('notes').setAttribute('aria-pressed', String(on));
 }
 
-function restore() {
-  try {
-    const d = JSON.parse(localStorage.getItem(SAVE_KEY));
-    if (!d || d.solved || d.puzzle?.length !== rules.size) return false;
-    state.puzzle = Uint8Array.from(d.puzzle);
-    state.solution = Uint8Array.from(d.solution);
-    state.grid = Uint8Array.from(d.grid);
-    state.notes = Uint16Array.from(d.notes);
-    state.elapsedBase = d.elapsed || 0;
-    state.startTime = performance.now();
-    if (d.difficulty) document.getElementById('difficulty').value = d.difficulty;
-    render();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// Le chrono s'arrête quand l'app passe en arrière-plan.
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    state.elapsedBase = elapsed();
-    save();
-  } else {
-    state.startTime = performance.now();
-  }
-});
-
+// ---------- Chrono ----------
 function elapsed() {
-  return state.solved ? state.elapsedBase : state.elapsedBase + (performance.now() - state.startTime);
+  return game.solved ? game.elapsedBase : game.elapsedBase + (performance.now() - game.startTime);
 }
-
 function fmtTime(ms) {
   const s = Math.floor(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const m = Math.floor(s / 60);
+  return m >= 60
+    ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+    : `${m}:${String(s % 60).padStart(2, '0')}`;
 }
+setInterval(() => {
+  if (game.ready && !game.solved && !document.hidden) document.getElementById('timer').textContent = fmtTime(elapsed());
+}, 500);
+document.addEventListener('visibilitychange', () => {
+  if (!game.ready) return;
+  if (document.hidden) { game.elapsedBase = elapsed(); save(); } else { game.startTime = performance.now(); }
+});
 
 function win() {
-  state.elapsedBase = elapsed();
-  state.solved = true;
-  const t = fmtTime(state.elapsedBase);
-  document.getElementById('win-text').textContent = `Cube résolu en ${t}.`;
+  game.elapsedBase = elapsed();
+  game.solved = true;
+  game.selected = -1;
+  render();
+  document.getElementById('win-text').textContent =
+    `${MODES[settings.mode].label} (${DIFFICULTIES[game.difficulty].toLowerCase()}) résolu en ${fmtTime(game.elapsedBase)}.`;
   document.getElementById('win').hidden = false;
 }
 
-setInterval(() => {
-  if (!state.solved && !document.hidden) document.getElementById('timer').textContent = fmtTime(elapsed());
-}, 500);
-
-// ---------- Contrôles ----------
-document.querySelectorAll('#axis button').forEach((b) => b.addEventListener('click', () => setAxis(b.dataset.axis)));
-
-const layersEl = document.getElementById('layers');
-for (let k = 0; k < N; k++) {
-  const b = document.createElement('button');
-  b.textContent = k + 1;
-  b.addEventListener('click', () => setLayer(k));
-  layersEl.appendChild(b);
+// ---------- Sauvegarde ----------
+const saveKey = (mode) => `sudoku3d-game-v2-${mode}`;
+function save() {
+  if (!game.ready) return;
+  writeJSON(saveKey(settings.mode), {
+    puzzle: [...game.puzzle], solution: [...game.solution], grid: [...game.grid], notes: [...game.notes],
+    elapsed: elapsed(), solved: game.solved, difficulty: game.difficulty,
+  });
+}
+function restore() {
+  const d = readJSON(saveKey(settings.mode));
+  if (!d.puzzle || d.solved || d.puzzle.length !== rules.size) return false;
+  startGame(d.puzzle, d.solution, d.difficulty || 'medium', d.grid, d.notes, d.elapsed);
+  return true;
 }
 
-const keypad = document.getElementById('keypad');
-for (let v = 1; v <= N; v++) {
-  const b = document.createElement('button');
-  b.textContent = v;
-  b.addEventListener('click', () => input(v));
-  keypad.appendChild(b);
+function startGame(puzzle, solution, difficulty, grid = puzzle, notes = null, elapsedMs = 0) {
+  game.puzzle = Uint8Array.from(puzzle);
+  game.solution = Uint8Array.from(solution);
+  game.grid = Uint8Array.from(grid);
+  game.notes = notes ? Uint16Array.from(notes) : new Uint16Array(rules.size);
+  game.difficulty = difficulty;
+  game.selected = -1;
+  game.solved = false;
+  game.history = [];
+  game.elapsedBase = elapsedMs;
+  game.startTime = performance.now();
+  game.ready = true;
+  document.getElementById('win').hidden = true;
+  document.getElementById('timer').textContent = fmtTime(elapsed());
+  render();
+  save();
 }
-const erase = document.createElement('button');
-erase.textContent = '⌫';
-erase.title = 'Effacer';
-erase.addEventListener('click', () => input(0));
-keypad.appendChild(erase);
 
-const notesBox = document.getElementById('notes');
-notesBox.addEventListener('change', () => { state.notesMode = notesBox.checked; });
-document.getElementById('show-all').addEventListener('change', (e) => { state.showAll = e.target.checked; render(); });
-document.getElementById('spread').addEventListener('input', (e) => {
-  state.spread = Number(e.target.value);
-  layoutCells();
-  fitCamera();
+// ---------- Génération (Web Worker) ----------
+const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+let requestId = 0;
+let pendingDifficulty = 'medium';
+const loading = document.getElementById('loading');
+const loadingText = document.getElementById('loading-text');
+worker.onmessage = (e) => {
+  const { id, progress, puzzle, solution } = e.data;
+  if (id !== requestId) return;
+  if (progress !== undefined) {
+    loadingText.textContent = `Génération… ${Math.round(progress * 100)} %`;
+    return;
+  }
+  loading.hidden = true;
+  startGame(puzzle, solution, pendingDifficulty);
+};
+
+function newGame() {
+  game.ready = false;
+  pendingDifficulty = settings.difficulty;
+  loadingText.textContent = 'Génération…';
+  loading.hidden = false;
+  document.getElementById('win').hidden = true;
+  worker.postMessage({ id: ++requestId, mode: settings.mode, difficulty: settings.difficulty });
+}
+
+// ---------- Changement de forme ----------
+function disposeView() {
+  root.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) o.material.dispose();
+  });
+  root.clear();
+}
+
+function setMode(mode) {
+  if (game.ready) save();
+  settings.mode = mode;
+  saveSettings();
+  rules = MODES[mode].rules();
+  disposeView();
+  game.grid = null;
+  game.ready = false;
+  view = rules.kind === 'torus' ? createTorusView() : createCubeView();
+  view.layout();
+  document.getElementById('mode-label').textContent = MODES[mode].label;
+  document.getElementById('spread-row').hidden = !view.hasSpread;
+  if (view.hasSpread) document.getElementById('spread').value = settings.spread[mode];
+  document.getElementById('rules-text').innerHTML = rulesText();
+  buildValues();
+  buildMenu();
+  fitCamera(true);
+  if (!restore()) newGame();
+}
+
+function rulesText() {
+  const { n, b } = rules;
+  const what = settings.colors ? `une des ${n} couleurs` : `un chiffre de 1 à ${n}`;
+  if (rules.kind === 'torus') {
+    return `<p>Une grille ${n}×${n} enroulée sur un tore. Remplis chaque case avec ${what} de sorte que :</p>
+      <ul><li>chaque anneau, dans un sens comme dans l'autre, contienne chaque valeur une fois ;</li>
+      <li>chaque bloc ${b}×${b} (repéré par le damier) aussi. Les blocs chevauchent la « couture » du tore.</li></ul>`;
+  }
+  return `<p>Le cube fait ${n}×${n}×${n}. Remplis chaque case avec ${what} de sorte que :</p>
+    <ul><li>chaque ligne, dans les trois directions, contienne chaque valeur une fois ;</li>
+    <li>chaque tranche du cube, quelle que soit son orientation, soit un sudoku ${n}×${n} valide (blocs ${b}×${b}).</li></ul>`;
+}
+
+// ---------- Menu ----------
+const menu = document.getElementById('menu');
+function buildMenu() {
+  const modeSeg = document.getElementById('mode-seg');
+  modeSeg.innerHTML = '';
+  for (const [key, m] of Object.entries(MODES)) {
+    const btn = document.createElement('button');
+    btn.textContent = m.label;
+    btn.classList.toggle('on', key === settings.mode);
+    btn.addEventListener('click', () => { menu.hidden = true; if (key !== settings.mode) setMode(key); });
+    modeSeg.appendChild(btn);
+  }
+  const diffSeg = document.getElementById('diff-seg');
+  diffSeg.innerHTML = '';
+  for (const [key, label] of Object.entries(DIFFICULTIES)) {
+    const btn = document.createElement('button');
+    btn.textContent = label;
+    btn.classList.toggle('on', key === settings.difficulty);
+    btn.addEventListener('click', () => { settings.difficulty = key; saveSettings(); buildMenu(); });
+    diffSeg.appendChild(btn);
+  }
+  document.getElementById('colors').checked = settings.colors;
+}
+
+document.getElementById('menu-btn').addEventListener('click', () => { buildMenu(); menu.hidden = false; });
+document.getElementById('menu-close').addEventListener('click', () => { menu.hidden = true; });
+menu.addEventListener('click', (e) => { if (e.target === menu) menu.hidden = true; });
+document.getElementById('new-game').addEventListener('click', () => { menu.hidden = true; newGame(); });
+document.getElementById('win-again').addEventListener('click', newGame);
+document.getElementById('colors').addEventListener('change', (e) => {
+  settings.colors = e.target.checked;
+  saveSettings();
+  buildValues();
+  document.getElementById('rules-text').innerHTML = rulesText();
   render();
 });
-document.getElementById('new-game').addEventListener('click', newGame);
-document.getElementById('win-again').addEventListener('click', newGame);
+document.getElementById('spread').addEventListener('input', (e) => {
+  settings.spread[settings.mode] = Number(e.target.value);
+  saveSettings();
+  view.layout();
+  render();
+  fitCamera();
+});
+document.getElementById('undo').addEventListener('click', undo);
+document.getElementById('erase').addEventListener('click', () => input(0));
+document.getElementById('notes').addEventListener('click', () => setNotesMode(!game.notesMode));
 
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'SELECT') return;
+  if (!menu.hidden) { if (e.key === 'Escape') menu.hidden = true; return; }
+  if (!game.ready) return;
   const k = e.key;
-  if (/^[1-9]$/.test(k) && Number(k) <= N) { input(Number(k)); e.preventDefault(); return; }
+  if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { undo(); e.preventDefault(); return; }
+  if (/^[1-9]$/.test(k) && Number(k) <= rules.n) { input(Number(k)); return; }
   if (k === 'Backspace' || k === 'Delete' || k === '0') { input(0); e.preventDefault(); return; }
-  if (k === 'n' || k === 'N') { notesBox.checked = !notesBox.checked; state.notesMode = notesBox.checked; return; }
-  if (k === 'x' || k === 'y' || k === 'z') { setAxis(k); return; }
-  const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-  if (arrows[k]) {
+  if (k === 'n' || k === 'N') { setNotesMode(!game.notesMode); return; }
+  if (k === 'Escape') { select(-1); return; }
+  if (k.startsWith('Arrow')) {
     e.preventDefault();
-    if (e.shiftKey && (k === 'ArrowUp' || k === 'ArrowDown')) setLayer(state.layer + (k === 'ArrowUp' ? 1 : -1));
-    else moveSelection(...arrows[k]);
+    select(game.selected < 0 ? 0 : view.move(game.selected, k, e.shiftKey));
   }
 });
 
-layoutCells();
+// ---------- Démarrage ----------
 resize();
-if (!restore()) newGame();
+setMode(MODES[settings.mode] ? settings.mode : 'cube4');
 animate();
 
 if ('serviceWorker' in navigator) {

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f1420" />
-  <meta name="description" content="Un sudoku joué dans un cube 4×4×4." />
+  <meta name="theme-color" content="#0b0f18" />
+  <meta name="description" content="Un sudoku en 3D : cube 4×4×4, cube 9×9×9 et tore." />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -23,61 +23,60 @@
   </script>
 </head>
 <body>
-  <main class="app">
-    <section class="view">
-      <div id="scene"></div>
-      <div class="view-hint">Glisser pour tourner · molette / pincer pour zoomer · cliquer une case pour la sélectionner</div>
-    </section>
+  <div id="scene"></div>
 
-    <aside class="panel">
-      <header class="panel-head">
+  <header class="topbar">
+    <button id="menu-btn" class="icon-btn" aria-label="Menu">☰</button>
+    <div class="title">
+      <span id="mode-label">Cube 4×4×4</span>
+      <span id="timer" class="timer">0:00</span>
+    </div>
+    <button id="undo" class="icon-btn" aria-label="Annuler">↶</button>
+  </header>
+
+  <footer class="bottombar">
+    <div id="values" class="values"></div>
+    <div class="tools">
+      <button id="notes" class="tool" aria-pressed="false">✎ Notes</button>
+      <button id="erase" class="tool">⌫ Effacer</button>
+    </div>
+  </footer>
+
+  <div id="loading" class="loading" hidden>
+    <div class="spinner"></div>
+    <span id="loading-text">Génération…</span>
+  </div>
+
+  <div id="menu" class="sheet" hidden>
+    <div class="sheet-card">
+      <div class="sheet-head">
         <h1>Sudoku 3D</h1>
-        <span id="timer" class="timer">0:00</span>
-      </header>
-
-      <div class="row">
-        <select id="difficulty" aria-label="Difficulté">
-          <option value="24">Facile</option>
-          <option value="14" selected>Moyen</option>
-          <option value="0">Difficile</option>
-        </select>
-        <button id="new-game" class="primary">Nouvelle partie</button>
+        <button id="menu-close" class="icon-btn" aria-label="Fermer">✕</button>
       </div>
 
-      <div class="group">
-        <div class="label">Tranche</div>
-        <div class="row seg" id="axis">
-          <button data-axis="z" class="on">Z</button>
-          <button data-axis="y">Y</button>
-          <button data-axis="x">X</button>
-        </div>
-        <div class="row seg" id="layers"></div>
-      </div>
+      <div class="label">Forme</div>
+      <div class="seg" id="mode-seg"></div>
 
-      <div id="slice" class="slice" aria-label="Tranche active"></div>
+      <div class="label">Difficulté</div>
+      <div class="seg" id="diff-seg"></div>
 
-      <div class="row keypad" id="keypad"></div>
+      <button id="new-game" class="primary">Nouvelle partie</button>
 
-      <div class="group">
-        <label class="check"><input type="checkbox" id="notes" /> Mode notes</label>
-        <label class="check"><input type="checkbox" id="show-all" /> Afficher tout le cube</label>
-        <label class="slider">Écartement <input type="range" id="spread" min="1" max="2.4" step="0.05" value="1.5" /></label>
-      </div>
+      <div class="label">Affichage</div>
+      <label class="switch"><input type="checkbox" id="colors" /> <span>Couleurs au lieu des chiffres</span></label>
+      <label class="slider" id="spread-row">Écartement <input type="range" id="spread" min="1" max="2.4" step="0.05" /></label>
 
       <details class="rules">
         <summary>Règles</summary>
-        <p>Le cube fait 4×4×4. Remplis chaque case avec un chiffre de 1 à 4 de sorte que :</p>
-        <ul>
-          <li>chaque ligne, dans les trois directions (X, Y, Z), contienne 1, 2, 3 et 4 ;</li>
-          <li>chaque tranche, quelle que soit son orientation, soit un sudoku 4×4 valide : chacun de ses quatre blocs 2×2 contient 1 à 4.</li>
-        </ul>
-        <p>Clavier : <kbd>1</kbd>–<kbd>4</kbd> pour écrire, <kbd>Suppr</kbd> pour effacer, flèches pour se déplacer, <kbd>Maj</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> pour changer de couche, <kbd>N</kbd> pour le mode notes.</p>
+        <div id="rules-text"></div>
+        <p class="hint">Toucher une case pour la sélectionner. Toucher à nouveau au même endroit sélectionne la case située derrière. Glisser pour tourner, pincer pour zoomer.</p>
+        <p class="hint">Clavier : chiffres pour écrire, <kbd>Suppr</kbd> pour effacer, flèches pour se déplacer (<kbd>Maj</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> en profondeur), <kbd>N</kbd> pour les notes, <kbd>Ctrl</kbd>+<kbd>Z</kbd> pour annuler.</p>
       </details>
-    </aside>
-  </main>
+    </div>
+  </div>
 
-  <div id="win" class="win" hidden>
-    <div class="win-card">
+  <div id="win" class="sheet" hidden>
+    <div class="sheet-card win-card">
       <h2>Bravo !</h2>
       <p id="win-text"></p>
       <button id="win-again" class="primary">Rejouer</button>

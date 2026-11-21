@@ -4,7 +4,7 @@
 // en cache, et on la met à jour en arrière-plan. Une nouvelle version déployée
 // est donc prise en compte au lancement suivant, sans rien changer ici.
 // Changer CACHE ne sert qu'à forcer un nettoyage complet.
-const CACHE = 'sudoku3d-v1';
+const CACHE = 'sudoku3d-v2';
 
 const ASSETS = [
   './',
@@ -13,6 +13,8 @@ const ASSETS = [
   'manifest.webmanifest',
   'src/main.js',
   'src/engine.js',
+  'src/modes.js',
+  'src/worker.js',
   'vendor/three.module.min.js',
   'vendor/OrbitControls.js',
   'icons/icon.svg',
