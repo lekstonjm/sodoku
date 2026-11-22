@@ -31,8 +31,12 @@
       <span id="mode-label">Cube 4×4×4</span>
       <span id="timer" class="timer">0:00</span>
     </div>
-    <button id="undo" class="icon-btn" aria-label="Annuler">↶</button>
+    <div class="top-right">
+      <button id="hint" class="icon-btn" aria-label="Indice">💡</button>
+      <button id="undo" class="icon-btn" aria-label="Annuler">↶</button>
+    </div>
   </header>
+  <div id="toast" class="toast" role="status" hidden></div>
 
   <footer class="bottombar">
     <div id="slicebar" class="slicebar">
@@ -80,8 +84,8 @@
       <details class="rules">
         <summary>Règles</summary>
         <div id="rules-text"></div>
-        <p class="hint">Le plan de travail (cadre bleu) met en avant une tranche du cube : choisis l'axe et la couche en bas de l'écran. Toucher une case la sélectionne ; toucher à nouveau au même endroit sélectionne la case située derrière. Glisser pour tourner, pincer pour zoomer.</p>
-        <p class="hint">Clavier : chiffres pour écrire, <kbd>Suppr</kbd> pour effacer, flèches pour se déplacer, <kbd>Maj</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> pour changer de couche, <kbd>x</kbd>/<kbd>y</kbd>/<kbd>z</kbd> pour changer d'axe, <kbd>N</kbd> pour les notes, <kbd>Ctrl</kbd>+<kbd>Z</kbd> pour annuler.</p>
+        <p class="hint">Le plan de travail (cadre bleu) met en avant une tranche du cube : choisis l'axe et la couche en bas de l'écran. Toucher une case la sélectionne ; toucher à nouveau au même endroit sélectionne la case située derrière. Glisser pour tourner, pincer pour zoomer. Le bouton 💡 signale une erreur ou montre la prochaine case qu'on peut déduire, et explique pourquoi. Toutes les grilles se résolvent par la logique, sans jamais avoir à deviner.</p>
+        <p class="hint">Clavier : chiffres pour écrire, <kbd>Suppr</kbd> pour effacer, flèches pour se déplacer, <kbd>Maj</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> pour changer de couche, <kbd>x</kbd>/<kbd>y</kbd>/<kbd>z</kbd> pour changer d'axe, <kbd>N</kbd> pour les notes, <kbd>H</kbd> pour un indice, <kbd>Ctrl</kbd>+<kbd>Z</kbd> pour annuler.</p>
       </details>
     </div>
   </div>

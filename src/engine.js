@@ -1,3 +1,5 @@
+import { humanSolve } from './human.js';
+
 // Moteur générique : une grille est un ensemble de cases et d'« unités »
 // (groupes de n cases qui doivent contenir 1..n une seule fois).
 // Les formes (cube, tore) ne font que définir ces unités.
@@ -203,11 +205,12 @@ function cubeSolution(rules, rand) {
   return g;
 }
 
-// Génère une grille à solution unique.
+// Génère une grille qui se résout par la logique seule, sans jamais deviner
+// (donc à solution unique).
 // - clues : nombre d'indices visé (on s'arrête dès qu'il est atteint)
-// - budget : nombre max d'étapes du solveur par vérification d'unicité
+// - maxLevel : technique la plus avancée autorisée (voir human.js)
 // - onProgress(fraction) : appelé régulièrement pendant la génération
-export function generate(rules, { clues = 0, rand = Math.random, budget = 20000, onProgress } = {}) {
+export function generate(rules, { clues = 0, maxLevel = 3, rand = Math.random, onProgress } = {}) {
   const solution = rules.kind === 'cube' ? cubeSolution(rules, rand) : solve(rules, new Uint8Array(rules.size), rand);
   const puzzle = Uint8Array.from(solution);
   let remaining = rules.size;
@@ -217,10 +220,11 @@ export function generate(rules, { clues = 0, rand = Math.random, budget = 20000,
     if (onProgress && k % 16 === 0) onProgress(k / order.length);
     const keep = puzzle[i];
     puzzle[i] = 0;
-    if (countSolutions(rules, puzzle, 2, budget) !== 1) puzzle[i] = keep;
+    if (!humanSolve(rules, puzzle, { maxLevel }).solved) puzzle[i] = keep;
     else remaining--;
   });
-  return { puzzle, solution };
+  const { level } = humanSolve(rules, puzzle, { maxLevel });
+  return { puzzle, solution, level };
 }
 
 export function conflicts(rules, grid) {

@@ -3,7 +3,7 @@
 // Stratégie « réseau d'abord » : en ligne, on demande toujours la version à
 // jour au serveur (et on met la copie en cache) ; hors ligne, on sert le cache.
 // Ainsi tous les fichiers proviennent toujours de la même version du jeu.
-const CACHE = 'sudoku3d-v3';
+const CACHE = 'sudoku3d-v4';
 
 const ASSETS = [
   './',
@@ -13,6 +13,7 @@ const ASSETS = [
   'src/main.js',
   'src/engine.js',
   'src/modes.js',
+  'src/human.js',
   'src/worker.js',
   'vendor/three.module.min.js',
   'vendor/OrbitControls.js',

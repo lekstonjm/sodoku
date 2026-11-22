@@ -13,7 +13,8 @@ et la partie en cours est sauvegardée pour chaque forme.
 
 Chaque ligne, dans les trois directions, contient chaque valeur une seule fois, et chaque
 tranche du cube, quelle que soit son orientation, est un sudoku valide.
-Chaque grille générée a une solution unique.
+Chaque grille se résout par la logique seule, sans jamais avoir à deviner (donc avec une
+solution unique).
 
 ## Jouer
 
@@ -24,7 +25,21 @@ Chaque grille générée a une solution unique.
   au même endroit sélectionne la case située derrière. Glisser pour tourner, pincer pour zoomer.
 - Clavier : chiffres pour écrire, `Suppr` pour effacer, flèches pour se déplacer,
   `Maj`+`↑`/`↓` pour changer de couche, `x` / `y` / `z` pour changer d'axe,
-  `N` pour les notes, `Ctrl`+`Z` pour annuler.
+  `N` pour les notes, `H` pour un indice, `Ctrl`+`Z` pour annuler.
+- Le bouton 💡 signale une case fausse, ou montre la prochaine case qu'on peut déduire et
+  explique pourquoi (la ligne ou le bloc concerné est mis en évidence).
+
+## Difficulté
+
+Un solveur « humain » (`src/human.js`) ne procède que par déductions : singletons
+(une seule valeur possible dans une case, ou une seule place pour une valeur dans une ligne
+ou un bloc), candidats verrouillés, paires et triplets. Le générateur ne retire un indice
+que si ce solveur sait encore finir la grille avec les techniques autorisées.
+
+- Sur les cubes, les contraintes 3D sont si fortes que les singletons suffisent toujours,
+  même avec 4 ou 5 indices sur le 4×4×4 : la difficulté vient du nombre d'indices et de la
+  vision dans l'espace.
+- Sur le tore, Moyen exige les candidats verrouillés et Difficile les paires ou triplets.
 
 En local : `python3 -m http.server 8000`, puis <http://localhost:8000>.
 
@@ -48,7 +63,8 @@ add_header Cache-Control "no-cache";
 
 ## Organisation
 
-- `src/engine.js` : règles (cube, tore), solveur et générateur à solution unique.
+- `src/engine.js` : règles (cube, tore), solveur par backtracking et générateur.
+- `src/human.js` : solveur « humain » (notation de la difficulté, indices).
   Pour le cube 9×9×9, la solution de départ est construite algébriquement (valeurs dans
   ℤ₃ × ℤ₃) puis mélangée par des permutations qui préservent les règles ; le backtracking
   seul serait beaucoup trop lent.

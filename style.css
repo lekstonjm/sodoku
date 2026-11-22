@@ -75,6 +75,27 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 }
 .timer { color: var(--muted); font-weight: 400; font-size: 13px; font-variant-numeric: tabular-nums; }
 
+.top-right { display: flex; gap: 8px; }
+
+.toast {
+  position: fixed;
+  top: calc(max(10px, env(safe-area-inset-top)) + 58px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(92vw, 460px);
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  backdrop-filter: blur(10px);
+  color: var(--text);
+  font-size: 14px;
+  text-align: center;
+  z-index: 4;
+}
+.toast[hidden] { display: none; }
+
 /* ---------- Barre de saisie ---------- */
 .bottombar {
   position: fixed;

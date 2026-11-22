@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from '../vendor/OrbitControls.js';
 import { conflicts, isSolved } from './engine.js';
 import { MODES, DIFFICULTIES } from './modes.js';
+import { humanSolve, LEVELS } from './human.js';
 
 // ---------- Réglages ----------
 const COLOR_SETS = {
@@ -141,6 +142,7 @@ const C = {
   user: new THREE.Color(0x1d6a96),
   bad: new THREE.Color(0xa8323e),
   sel: new THREE.Color(0x6b5a1c),
+  hint: new THREE.Color(0x1f7a80),
 };
 const tmp = new THREE.Color();
 
@@ -148,6 +150,7 @@ function cellColor(i, peer) {
   const v = game.grid[i];
   if (settings.colors && v) return tmp.set(COLOR_SETS[rules.n][v - 1]);
   if (badSet.has(i)) return tmp.copy(C.bad);
+  if (!v && game.hint?.has(i)) return tmp.copy(C.hint);
   if (!v) return tmp.copy(peer ? C.emptyPeer : C.empty);
   return tmp.copy(game.puzzle[i] ? C.given : C.user);
 }
@@ -260,7 +263,7 @@ function createCubeView() {
       const inSlice = rules.coords(i)[AXES.indexOf(slice.axis)] === slice.layer;
       const isPeer = peers?.has(i) && (inSlice || settings.showAll);
       // 'on' : case du plan de travail (ou tout le cube si « tout afficher ») ; 'far' : le reste.
-      const level = i === sel ? 'sel' : settings.showAll ? 'all' : inSlice ? 'on' : 'far';
+      const level = i === sel ? 'sel' : settings.showAll ? 'all' : inSlice || game.hint?.has(i) ? 'on' : 'far';
       mesh.material.color.copy(cellColor(i, isPeer));
       mesh.material.emissive.copy(i === sel ? C.sel : tmp.setHex(0));
       const op = {
@@ -553,7 +556,8 @@ function inSlice(i) {
   return rules.coords(i)[AXES.indexOf(slice.axis)] === slice.layer;
 }
 
-function select(i) {
+function select(i, keepHint = false) {
+  if (!keepHint) game.hint = null;
   game.selected = i;
   if (i >= 0 && view.hasSlice) slice.layer = rules.coords(i)[AXES.indexOf(slice.axis)];
   render();
@@ -592,6 +596,7 @@ function snapshot() {
 function input(v) {
   const i = game.selected;
   if (!game.ready || i < 0 || game.puzzle[i] || game.solved) return;
+  game.hint = null;
   snapshot();
   if (v && game.notesMode && !game.grid[i]) {
     game.notes[i] ^= 1 << (v - 1);
@@ -619,6 +624,75 @@ function setNotesMode(on) {
   document.getElementById('notes').setAttribute('aria-pressed', String(on));
 }
 
+// ---------- Indices ----------
+const toast = document.getElementById('toast');
+let toastTimer = 0;
+function showToast(text) {
+  toast.textContent = text;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 8000);
+}
+toast.addEventListener('click', () => { toast.hidden = true; });
+
+const valueName = (v) => (settings.colors ? `le ${COLOR_NAMES[rules.n][v - 1]}` : `le ${v}`);
+const capital = (t) => t[0].toUpperCase() + t.slice(1);
+
+// Décrit une unité en mots, et dit quel plan de travail la montre le mieux.
+function describeUnit(u) {
+  const cs = rules.units[u].map((i) => rules.coords(i));
+  const fixed = cs[0].map((_, k) => k).filter((k) => cs.every((c) => c[k] === cs[0][k]));
+  if (rules.kind === 'torus') {
+    if (fixed.length === 1) return { text: fixed[0] === 1 ? 'cet anneau autour du trou' : 'cet anneau autour du tube' };
+    return { text: `ce bloc ${rules.b}×${rules.b}` };
+  }
+  const name = (k) => AXES[k].toUpperCase();
+  if (fixed.length === 2) {
+    const along = [0, 1, 2].find((k) => !fixed.includes(k));
+    const plane = fixed.includes(AXES.indexOf(slice.axis)) ? AXES.indexOf(slice.axis) : fixed[0];
+    return { text: `la ligne selon ${name(along)}`, plane, layer: cs[0][plane] };
+  }
+  const plane = fixed[0];
+  return { text: `ce bloc ${rules.b}×${rules.b} de la tranche ${name(plane)} = ${cs[0][plane] + 1}`, plane, layer: cs[0][plane] };
+}
+
+function hint() {
+  if (!game.ready || game.solved) return;
+  // 1. Une case remplie est fausse : on la montre d'abord.
+  const wrong = game.grid.findIndex((v, i) => v && !game.puzzle[i] && v !== game.solution[i]);
+  if (wrong >= 0) {
+    game.hints++;
+    select(wrong);
+    showToast('Cette case est fausse.');
+    save();
+    return;
+  }
+  // 2. Sinon, la prochaine déduction logique.
+  const res = humanSolve(rules, game.grid, { maxLevel: 3, record: true, stopAtPlacement: true });
+  const step = res.steps.findLast((s) => s.type === 'place');
+  if (!step) { showToast('Aucune déduction simple trouvée.'); return; }
+  game.hints++;
+  const prior = [...new Set(res.steps.filter((s) => s.type === 'eliminate').map((s) => s.technique))];
+  const prefix = prior.length
+    ? `Après avoir éliminé des candidats (${prior.map((t) => (t === 'locked' ? LEVELS[2] : LEVELS[3])).join(', ')}) : `
+    : '';
+  let text;
+  if (step.technique === 'hiddenSingle') {
+    const unit = describeUnit(step.unit);
+    if (view.hasSlice && unit.plane !== undefined) slice.axis = AXES[unit.plane];
+    game.hint = new Set(rules.units[step.unit]);
+    text = `${capital(valueName(step.value))} ne peut aller qu'ici dans ${unit.text}.`;
+  } else {
+    game.hint = null;
+    const where = rules.kind === 'torus' ? 'sur ses deux anneaux ou dans son bloc' : 'sur ses lignes ou dans ses blocs';
+    text = `Ici, seul ${valueName(step.value)} est possible : les autres valeurs sont déjà ${where}.`;
+  }
+  select(step.cell, true);
+  showToast(prefix ? prefix + text[0].toLowerCase() + text.slice(1) : text);
+  save();
+}
+document.getElementById('hint').addEventListener('click', hint);
+
 // ---------- Chrono ----------
 function elapsed() {
   return game.solved ? game.elapsedBase : game.elapsedBase + (performance.now() - game.startTime);
@@ -644,7 +718,8 @@ function win() {
   game.selected = -1;
   render();
   document.getElementById('win-text').textContent =
-    `${MODES[settings.mode].label} (${DIFFICULTIES[game.difficulty].toLowerCase()}) résolu en ${fmtTime(game.elapsedBase)}.`;
+    `${MODES[settings.mode].label} (${DIFFICULTIES[game.difficulty].toLowerCase()}) résolu en ${fmtTime(game.elapsedBase)}`
+    + (game.hints ? `, avec ${game.hints} indice${game.hints > 1 ? 's' : ''}.` : ', sans indice !');
   document.getElementById('win').hidden = false;
 }
 
@@ -654,17 +729,17 @@ function save() {
   if (!game.ready) return;
   writeJSON(saveKey(settings.mode), {
     puzzle: [...game.puzzle], solution: [...game.solution], grid: [...game.grid], notes: [...game.notes],
-    elapsed: elapsed(), solved: game.solved, difficulty: game.difficulty,
+    elapsed: elapsed(), solved: game.solved, difficulty: game.difficulty, hints: game.hints,
   });
 }
 function restore() {
   const d = readJSON(saveKey(settings.mode));
   if (!d.puzzle || d.solved || d.puzzle.length !== rules.size) return false;
-  startGame(d.puzzle, d.solution, d.difficulty || 'medium', d.grid, d.notes, d.elapsed);
+  startGame(d.puzzle, d.solution, d.difficulty || 'medium', d.grid, d.notes, d.elapsed, d.hints || 0);
   return true;
 }
 
-function startGame(puzzle, solution, difficulty, grid = puzzle, notes = null, elapsedMs = 0) {
+function startGame(puzzle, solution, difficulty, grid = puzzle, notes = null, elapsedMs = 0, hintsUsed = 0) {
   game.puzzle = Uint8Array.from(puzzle);
   game.solution = Uint8Array.from(solution);
   game.grid = Uint8Array.from(grid);
@@ -673,6 +748,8 @@ function startGame(puzzle, solution, difficulty, grid = puzzle, notes = null, el
   game.selected = -1;
   game.solved = false;
   game.history = [];
+  game.hints = hintsUsed;
+  game.hint = null;
   game.elapsedBase = elapsedMs;
   game.startTime = performance.now();
   game.ready = true;
@@ -819,6 +896,7 @@ window.addEventListener('keydown', (e) => {
   if (/^[1-9]$/.test(k) && Number(k) <= rules.n) { input(Number(k)); return; }
   if (k === 'Backspace' || k === 'Delete' || k === '0') { input(0); e.preventDefault(); return; }
   if (k === 'n' || k === 'N') { setNotesMode(!game.notesMode); return; }
+  if (k === 'h' || k === 'H' || k === '?') { hint(); return; }
   if (k === 'Escape') { select(-1); return; }
   if (view.hasSlice && ['x', 'y', 'z'].includes(k)) { setAxis(k); return; }
   if (view.hasSlice && (k === 'PageUp' || k === 'PageDown' || (e.shiftKey && (k === 'ArrowUp' || k === 'ArrowDown')))) {
