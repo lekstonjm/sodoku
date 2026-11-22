@@ -57,3 +57,8 @@ add_header Cache-Control "no-cache";
 - `src/main.js` : rendu 3D, interactions, sauvegarde.
 - `sw.js`, `manifest.webmanifest`, `icons/` : PWA.
 - `vendor/` : copie locale de three.js.
+
+## Déploiement
+
+Chaque push sur `main` est déployé automatiquement sur le Pi par un runner GitHub Actions
+auto-hébergé (`.github/workflows/deploy.yml`), qui copie les fichiers dans `/var/www/sodoku`.

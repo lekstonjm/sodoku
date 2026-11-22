@@ -2,7 +2,7 @@ name: Déploiement sur le Pi
 
 on:
   push:
-    branches: [prototype-3d, main]
+    branches: [main]
   workflow_dispatch:
 
 # Un seul déploiement à la fois ; un nouveau push annule celui en cours.
