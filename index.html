@@ -35,6 +35,16 @@
   </header>
 
   <footer class="bottombar">
+    <div id="slicebar" class="slicebar">
+      <div class="axis-seg" id="axis-seg">
+        <button data-axis="z" class="on">Z</button>
+        <button data-axis="y">Y</button>
+        <button data-axis="x">X</button>
+      </div>
+      <button id="layer-down" aria-label="Couche précédente">◀</button>
+      <span id="layer-label">Z = 1 / 4</span>
+      <button id="layer-up" aria-label="Couche suivante">▶</button>
+    </div>
     <div id="values" class="values"></div>
     <div class="tools">
       <button id="notes" class="tool" aria-pressed="false">✎ Notes</button>
@@ -64,13 +74,14 @@
 
       <div class="label">Affichage</div>
       <label class="switch"><input type="checkbox" id="colors" /> <span>Couleurs au lieu des chiffres</span></label>
+      <label class="switch" id="show-all-row"><input type="checkbox" id="show-all" /> <span>Afficher tout le cube (sans plan de travail)</span></label>
       <label class="slider" id="spread-row">Écartement <input type="range" id="spread" min="1" max="2.4" step="0.05" /></label>
 
       <details class="rules">
         <summary>Règles</summary>
         <div id="rules-text"></div>
-        <p class="hint">Toucher une case pour la sélectionner. Toucher à nouveau au même endroit sélectionne la case située derrière. Glisser pour tourner, pincer pour zoomer.</p>
-        <p class="hint">Clavier : chiffres pour écrire, <kbd>Suppr</kbd> pour effacer, flèches pour se déplacer (<kbd>Maj</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> en profondeur), <kbd>N</kbd> pour les notes, <kbd>Ctrl</kbd>+<kbd>Z</kbd> pour annuler.</p>
+        <p class="hint">Le plan de travail (cadre bleu) met en avant une tranche du cube : choisis l'axe et la couche en bas de l'écran. Toucher une case la sélectionne ; toucher à nouveau au même endroit sélectionne la case située derrière. Glisser pour tourner, pincer pour zoomer.</p>
+        <p class="hint">Clavier : chiffres pour écrire, <kbd>Suppr</kbd> pour effacer, flèches pour se déplacer, <kbd>Maj</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> pour changer de couche, <kbd>x</kbd>/<kbd>y</kbd>/<kbd>z</kbd> pour changer d'axe, <kbd>N</kbd> pour les notes, <kbd>Ctrl</kbd>+<kbd>Z</kbd> pour annuler.</p>
       </details>
     </div>
   </div>

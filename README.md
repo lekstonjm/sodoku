@@ -17,11 +17,14 @@ Chaque grille générée a une solution unique.
 
 ## Jouer
 
-- Toucher une case pour la sélectionner. Toucher de nouveau au même endroit sélectionne la
-  case située derrière. Glisser pour tourner, pincer pour zoomer.
-- La case sélectionnée met en évidence ses lignes et ses blocs.
-- Clavier : chiffres pour écrire, `Suppr` pour effacer, flèches pour se déplacer
-  (`Maj`+`↑`/`↓` en profondeur), `N` pour les notes, `Ctrl`+`Z` pour annuler.
+- Un plan de travail (cadre bleu) met en avant une tranche du cube ; le reste devient
+  presque transparent. On choisit l'axe (Z / Y / X) et la couche en bas de l'écran.
+  L'option « Afficher tout le cube » du menu le désactive.
+- Toucher une case pour la sélectionner : le plan de travail la suit. Toucher de nouveau
+  au même endroit sélectionne la case située derrière. Glisser pour tourner, pincer pour zoomer.
+- Clavier : chiffres pour écrire, `Suppr` pour effacer, flèches pour se déplacer,
+  `Maj`+`↑`/`↓` pour changer de couche, `x` / `y` / `z` pour changer d'axe,
+  `N` pour les notes, `Ctrl`+`Z` pour annuler.
 
 En local : `python3 -m http.server 8000`, puis <http://localhost:8000>.
 

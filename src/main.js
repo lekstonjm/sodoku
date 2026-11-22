@@ -15,7 +15,7 @@ const COLOR_NAMES = {
 
 const SETTINGS_KEY = 'sudoku3d-settings-v2';
 const settings = Object.assign(
-  { mode: 'cube4', difficulty: 'medium', colors: false, spread: { cube4: 1.5, cube9: 1.25 } },
+  { mode: 'cube4', difficulty: 'medium', colors: false, showAll: false, spread: { cube4: 1.5, cube9: 1.25 } },
   readJSON(SETTINGS_KEY),
 );
 function saveSettings() { writeJSON(SETTINGS_KEY, settings); }
@@ -36,6 +36,9 @@ const game = {
   elapsedBase: 0, startTime: 0, history: [], ready: false,
 };
 let badSet = new Set();
+// Plan de travail (tranche active) dans le cube.
+const slice = { axis: 'z', layer: 0 };
+const AXES = ['x', 'y', 'z'];
 
 // ---------- Scène ----------
 const host = document.getElementById('scene');
@@ -213,6 +216,17 @@ function createCubeView() {
       axes.add(label);
     }
   }
+  const sliceFrame = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+    new THREE.LineBasicMaterial({ color: 0x5b9dff }),
+  );
+  root.add(sliceFrame);
+  const slicePlane = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshBasicMaterial({ color: 0x5b9dff, transparent: true, opacity: 0.05, depthWrite: false }),
+  );
+  root.add(slicePlane);
+
   const selBox = new THREE.LineSegments(
     new THREE.EdgesGeometry(new THREE.BoxGeometry(0.92, 0.92, 0.92)),
     new THREE.LineBasicMaterial({ color: 0xffd166 }),
@@ -243,15 +257,17 @@ function createCubeView() {
     for (let i = 0; i < rules.size; i++) {
       const { mesh, sprite } = cells[i];
       const v = game.grid[i];
-      const isPeer = peers?.has(i);
-      const level = sel < 0 ? 'all' : i === sel ? 'sel' : isPeer ? 'peer' : 'far';
+      const inSlice = rules.coords(i)[AXES.indexOf(slice.axis)] === slice.layer;
+      const isPeer = peers?.has(i) && (inSlice || settings.showAll);
+      // 'on' : case du plan de travail (ou tout le cube si « tout afficher ») ; 'far' : le reste.
+      const level = i === sel ? 'sel' : settings.showAll ? 'all' : inSlice ? 'on' : 'far';
       mesh.material.color.copy(cellColor(i, isPeer));
       mesh.material.emissive.copy(i === sel ? C.sel : tmp.setHex(0));
       const op = {
-        all: v ? (settings.colors ? 0.85 : 0.75) : big ? 0.08 : 0.2,
         sel: 1,
-        peer: v ? 0.9 : 0.32,
-        far: v ? (big ? 0.12 : 0.22) : big ? 0.03 : 0.06,
+        on: v ? 0.92 : 0.45,
+        all: v ? (big ? 0.6 : 0.85) : big ? 0.1 : 0.3,
+        far: big ? 0.03 : 0.06,
       }[level];
       mesh.material.opacity = op;
       // En mode couleurs, les cases remplies par le joueur sont un peu plus petites.
@@ -262,12 +278,25 @@ function createCubeView() {
       sprite.visible = !!map;
       if (map) {
         sprite.material.map = map;
-        sprite.material.opacity = level === 'far' ? (big ? 0.08 : 0.2) : level === 'all' && big ? 0.55 : 1;
+        sprite.material.opacity = level === 'far' ? (big ? 0.06 : 0.14) : level === 'all' && big ? 0.6 : 1;
         sprite.material.needsUpdate = true;
       }
     }
     selBox.visible = sel >= 0;
     if (sel >= 0) selBox.position.copy(cells[sel].mesh.position);
+
+    // Cadre du plan de travail.
+    const spread = settings.spread[settings.mode];
+    const span = extent * 2 + 0.12;
+    const at = coord(slice.layer, spread);
+    const thick = cellSize + 0.14;
+    const size = { x: [thick, span, span], y: [span, thick, span], z: [span, span, thick] }[slice.axis];
+    const pos = { x: [at, 0, 0], y: [0, at, 0], z: [0, 0, -at] }[slice.axis];
+    for (const o of [sliceFrame, slicePlane]) {
+      o.scale.set(...size);
+      o.position.set(...pos);
+      o.visible = !settings.showAll;
+    }
   }
 
   function move(i, key, shift) {
@@ -275,8 +304,10 @@ function createCubeView() {
     const clamp = (t) => Math.max(0, Math.min(n - 1, t));
     if (key === 'ArrowLeft') x--;
     if (key === 'ArrowRight') x++;
-    if (key === 'ArrowUp') shift ? z++ : y++;
-    if (key === 'ArrowDown') shift ? z-- : y--;
+    if (key === 'ArrowUp') y++;
+    if (key === 'ArrowDown') y--;
+    if (key === 'PageUp') z++;
+    if (key === 'PageDown') z--;
     return rules.index(clamp(x), clamp(y), clamp(z));
   }
 
@@ -285,6 +316,7 @@ function createCubeView() {
     radius: () => (extent + 0.6) * Math.sqrt(3),
     cameraDir: new THREE.Vector3(6.5, 5.5, 8.5).normalize(),
     hasSpread: true,
+    hasSlice: true,
   };
 }
 
@@ -386,6 +418,7 @@ function createTorusView() {
     radius: () => R + r + 0.2,
     cameraDir: new THREE.Vector3(0, 0.9, 1).normalize(),
     hasSpread: false,
+    hasSlice: false,
   };
 }
 
@@ -434,7 +467,12 @@ renderer.domElement.addEventListener('pointerup', (e) => {
     ((e.clientX - rect.left) / rect.width) * 2 - 1,
     -((e.clientY - rect.top) / rect.height) * 2 + 1,
   ), camera);
-  const hits = [...new Set(raycaster.intersectObjects(view.cells.map((c) => c.mesh), false).map((h) => h.object.userData.index))];
+  let hits = [...new Set(raycaster.intersectObjects(view.cells.map((c) => c.mesh), false).map((h) => h.object.userData.index))];
+  // Les cases du plan de travail passent avant celles (presque invisibles) du reste du cube.
+  if (view.hasSlice && !settings.showAll) {
+    const on = hits.filter((i) => inSlice(i));
+    if (on.length) hits = on;
+  }
   if (!hits.length) { lastTap = null; select(-1); return; }
 
   // Toucher de nouveau au même endroit : on passe à la case suivante derrière.
@@ -452,6 +490,7 @@ function render() {
   badSet = conflicts(rules, game.grid);
   view.style();
   renderValues();
+  renderSliceBar();
   redraw();
 }
 
@@ -500,9 +539,39 @@ function renderValues() {
 }
 
 // ---------- Actions ----------
+function inSlice(i) {
+  return rules.coords(i)[AXES.indexOf(slice.axis)] === slice.layer;
+}
+
 function select(i) {
   game.selected = i;
+  if (i >= 0 && view.hasSlice) slice.layer = rules.coords(i)[AXES.indexOf(slice.axis)];
   render();
+}
+
+function setAxis(axis) {
+  slice.axis = axis;
+  if (game.selected >= 0) slice.layer = rules.coords(game.selected)[AXES.indexOf(axis)];
+  render();
+}
+
+// Change de couche ; la sélection suit en gardant sa position dans le plan.
+function setLayer(layer) {
+  layer = Math.max(0, Math.min(rules.n - 1, layer));
+  if (game.selected >= 0) {
+    const c = rules.coords(game.selected);
+    c[AXES.indexOf(slice.axis)] = layer;
+    game.selected = rules.index(...c);
+  }
+  slice.layer = layer;
+  render();
+}
+
+function renderSliceBar() {
+  const bar = document.getElementById('slicebar');
+  bar.hidden = !view.hasSlice || settings.showAll;
+  document.querySelectorAll('#axis-seg button').forEach((b) => b.classList.toggle('on', b.dataset.axis === slice.axis));
+  document.getElementById('layer-label').textContent = `${slice.axis.toUpperCase()} = ${slice.layer + 1} / ${rules.n}`;
 }
 
 function snapshot() {
@@ -647,6 +716,8 @@ function setMode(mode) {
   game.grid = null;
   game.ready = false;
   view = rules.kind === 'torus' ? createTorusView() : createCubeView();
+  slice.axis = 'z';
+  slice.layer = 0;
   view.layout();
   document.getElementById('mode-label').textContent = MODES[mode].label;
   document.getElementById('spread-row').hidden = !view.hasSpread;
@@ -654,6 +725,7 @@ function setMode(mode) {
   document.getElementById('rules-text').innerHTML = rulesText();
   buildValues();
   buildMenu();
+  renderSliceBar();
   fitCamera(true);
   if (!restore()) newGame();
 }
@@ -693,6 +765,8 @@ function buildMenu() {
     diffSeg.appendChild(btn);
   }
   document.getElementById('colors').checked = settings.colors;
+  document.getElementById('show-all').checked = settings.showAll;
+  document.getElementById('show-all-row').hidden = !view.hasSlice;
 }
 
 document.getElementById('menu-btn').addEventListener('click', () => { buildMenu(); menu.hidden = false; });
@@ -707,6 +781,15 @@ document.getElementById('colors').addEventListener('change', (e) => {
   document.getElementById('rules-text').innerHTML = rulesText();
   render();
 });
+document.getElementById('show-all').addEventListener('change', (e) => {
+  settings.showAll = e.target.checked;
+  saveSettings();
+  render();
+  fitCamera();
+});
+document.querySelectorAll('#axis-seg button').forEach((b) => b.addEventListener('click', () => setAxis(b.dataset.axis)));
+document.getElementById('layer-down').addEventListener('click', () => setLayer(slice.layer - 1));
+document.getElementById('layer-up').addEventListener('click', () => setLayer(slice.layer + 1));
 document.getElementById('spread').addEventListener('input', (e) => {
   settings.spread[settings.mode] = Number(e.target.value);
   saveSettings();
@@ -727,9 +810,21 @@ window.addEventListener('keydown', (e) => {
   if (k === 'Backspace' || k === 'Delete' || k === '0') { input(0); e.preventDefault(); return; }
   if (k === 'n' || k === 'N') { setNotesMode(!game.notesMode); return; }
   if (k === 'Escape') { select(-1); return; }
+  if (view.hasSlice && ['x', 'y', 'z'].includes(k)) { setAxis(k); return; }
+  if (view.hasSlice && (k === 'PageUp' || k === 'PageDown' || (e.shiftKey && (k === 'ArrowUp' || k === 'ArrowDown')))) {
+    e.preventDefault();
+    setLayer(slice.layer + (k === 'PageUp' || k === 'ArrowUp' ? 1 : -1));
+    return;
+  }
   if (k.startsWith('Arrow')) {
     e.preventDefault();
-    select(game.selected < 0 ? 0 : view.move(game.selected, k, e.shiftKey));
+    if (game.selected < 0) {
+      const c = [0, 0, 0];
+      c[AXES.indexOf(slice.axis)] = slice.layer;
+      select(view.hasSlice ? rules.index(...c) : 0);
+    } else {
+      select(view.move(game.selected, k, e.shiftKey));
+    }
   }
 });
 

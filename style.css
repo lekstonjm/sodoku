@@ -115,6 +115,32 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 }
 .tools .tool[aria-pressed="true"] { color: #fff; background: var(--accent); border-color: var(--accent); }
 
+/* ---------- Plan de travail ---------- */
+.slicebar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.slicebar[hidden] { display: none; }
+.slicebar button, .axis-seg button {
+  height: 38px;
+  min-width: 42px;
+  padding: 0 10px;
+  background: var(--glass);
+  backdrop-filter: blur(8px);
+  font-weight: 600;
+}
+.axis-seg { display: flex; gap: 4px; margin-right: auto; }
+.axis-seg button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+#layer-label {
+  min-width: 78px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  text-shadow: 0 1px 4px #000;
+}
+.switch[hidden], .slider[hidden] { display: none; }
+
 /* ---------- Menu / fenêtres ---------- */
 .sheet {
   position: fixed;
