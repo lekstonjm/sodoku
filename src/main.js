@@ -272,22 +272,26 @@ function createCubeView() {
         all: v ? (big ? 0.6 : 0.85) : big ? 0.1 : 0.3,
         far: big ? 0.03 : 0.06,
       }[level];
-      // En mode couleurs, les cases colorées visibles sont opaques : des couleurs vues
+      // En mode couleurs, les cases colorées sont toujours opaques : des couleurs vues
       // à travers d'autres couleurs se mélangent et deviennent illisibles.
-      // Hors du plan de travail, on les réduit à un très léger fantôme.
-      const solid = settings.colors && v && level !== 'far';
-      const opacity = settings.colors && v && level === 'far' ? (big ? 0.015 : 0.03) : solid ? 1 : op;
+      // Hors du plan de travail, elles deviennent des mini-cubes, un peu assombris,
+      // pour voir toutes les couleurs sans masquer le plan.
+      const colored = settings.colors && v;
+      const mini = colored && level === 'far';
+      const solid = !!colored;
       if (mesh.material.transparent === solid) {
         mesh.material.transparent = !solid;
         mesh.material.depthWrite = solid;
         mesh.material.needsUpdate = true;
       }
-      mesh.material.opacity = opacity;
-      // En mode couleurs, les cases remplies par le joueur sont un peu plus petites.
-      mesh.scale.setScalar(settings.colors && v && !game.puzzle[i] ? 0.7 : 1);
-      sprite.scale.setScalar(settings.colors && v && !game.puzzle[i] ? 1.03 : 0.72);
+      mesh.material.opacity = solid ? 1 : op;
+      if (mini) mesh.material.color.multiplyScalar(0.8);
+      // Les cases remplies par le joueur sont un peu plus petites que les indices.
+      const userFilled = colored && !game.puzzle[i];
+      mesh.scale.setScalar(mini ? (big ? 0.2 : 0.3) : userFilled ? 0.7 : 1);
+      sprite.scale.setScalar(userFilled ? 1.03 : 0.72);
 
-      const map = cellLabel(i);
+      const map = mini ? null : cellLabel(i);
       sprite.visible = !!map;
       if (map) {
         sprite.material.map = map;
