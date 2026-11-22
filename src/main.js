@@ -141,7 +141,9 @@ const C = {
   given: new THREE.Color(0x4a5a80),
   user: new THREE.Color(0x1d6a96),
   bad: new THREE.Color(0xa8323e),
-  sel: new THREE.Color(0x6b5a1c),
+  // Sélection en gris neutre, pour ne pas la confondre avec une valeur (jaune…).
+  sel: new THREE.Color(0x2e3238),
+  selEmpty: new THREE.Color(0x8a909c),
   hint: new THREE.Color(0x1f7a80),
 };
 const tmp = new THREE.Color();
@@ -149,6 +151,7 @@ const tmp = new THREE.Color();
 function cellColor(i, peer) {
   const v = game.grid[i];
   if (settings.colors && v) return tmp.set(COLOR_SETS[rules.n][v - 1]);
+  if (!v && i === game.selected) return tmp.copy(C.selEmpty);
   if (badSet.has(i)) return tmp.copy(C.bad);
   if (!v && game.hint?.has(i)) return tmp.copy(C.hint);
   if (!v) return tmp.copy(peer ? C.emptyPeer : C.empty);
@@ -232,7 +235,7 @@ function createCubeView() {
 
   const selBox = new THREE.LineSegments(
     new THREE.EdgesGeometry(new THREE.BoxGeometry(0.92, 0.92, 0.92)),
-    new THREE.LineBasicMaterial({ color: 0xffd166 }),
+    new THREE.LineBasicMaterial({ color: 0xe6e9ef }),
   );
   selBox.renderOrder = 3;
   root.add(selBox);
