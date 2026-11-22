@@ -233,6 +233,17 @@ function createCubeView() {
   );
   root.add(slicePlane);
 
+  // Séparations des blocs b×b dans le plan de travail.
+  const zoneCount = (b - 1) * 2; // lignes par plan
+  const zoneGeo = new THREE.BufferGeometry();
+  zoneGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(zoneCount * 2 * 3), 3));
+  const zoneLines = new THREE.LineSegments(
+    zoneGeo,
+    new THREE.LineBasicMaterial({ color: 0x8fb8ff, transparent: true, opacity: 0.55, depthWrite: false }),
+  );
+  zoneLines.renderOrder = 1;
+  root.add(zoneLines);
+
   const selBox = new THREE.LineSegments(
     new THREE.EdgesGeometry(new THREE.BoxGeometry(0.92, 0.92, 0.92)),
     new THREE.LineBasicMaterial({ color: 0xe6e9ef }),
@@ -319,6 +330,30 @@ function createCubeView() {
       o.position.set(...pos);
       o.visible = !settings.showAll;
     }
+
+    // Lignes entre les blocs, au milieu de l'espace séparant deux bandes.
+    const half = span / 2;
+    const k = AXES.indexOf(slice.axis);
+    const inPlane = [0, 1, 2].filter((a) => a !== k);
+    const arr = zoneGeo.attributes.position.array;
+    let p = 0;
+    const put = (c) => { arr[p++] = c[0]; arr[p++] = c[1]; arr[p++] = -c[2]; };
+    for (const a of inPlane) {
+      const other = inPlane.find((o) => o !== a);
+      for (let band = 1; band < b; band++) {
+        const at2 = (coord(band * b - 1, spread) + coord(band * b, spread)) / 2;
+        const p0 = [0, 0, 0], p1 = [0, 0, 0];
+        p0[k] = p1[k] = at;
+        p0[a] = p1[a] = at2;
+        p0[other] = -half;
+        p1[other] = half;
+        put(p0);
+        put(p1);
+      }
+    }
+    zoneGeo.attributes.position.needsUpdate = true;
+    zoneGeo.computeBoundingSphere();
+    zoneLines.visible = !settings.showAll;
   }
 
   function move(i, key, shift) {
