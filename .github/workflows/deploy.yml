@@ -17,7 +17,7 @@ jobs:
       DEPLOY_DIR: /var/www/sodoku
     steps:
       - name: Récupérer le code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Vérifier que les fichiers essentiels sont là
         run: |
