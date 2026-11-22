@@ -1,0 +1,36 @@
+name: Déploiement sur le Pi
+
+on:
+  push:
+    branches: [prototype-3d, main]
+  workflow_dispatch:
+
+# Un seul déploiement à la fois ; un nouveau push annule celui en cours.
+concurrency:
+  group: deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    env:
+      DEPLOY_DIR: /var/www/sodoku
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Vérifier que les fichiers essentiels sont là
+        run: |
+          for f in index.html style.css sw.js manifest.webmanifest src/main.js src/engine.js vendor/three.module.min.js; do
+            test -f "$f" || { echo "Fichier manquant : $f"; exit 1; }
+          done
+
+      - name: Copier les fichiers vers nginx
+        run: |
+          mkdir -p "$DEPLOY_DIR"
+          # --delete retire les fichiers supprimés du dépôt ; .git (ancien clone) est conservé.
+          rsync -a --delete \
+            --exclude '.git' --exclude '.github' --exclude 'README.md' \
+            ./ "$DEPLOY_DIR/"
+          chmod -R o+rX "$DEPLOY_DIR"
+          echo "Déployé : $(git rev-parse --short HEAD)"
