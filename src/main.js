@@ -266,7 +266,9 @@ function createCubeView() {
       const inSlice = rules.coords(i)[AXES.indexOf(slice.axis)] === slice.layer;
       const isPeer = peers?.has(i) && (inSlice || settings.showAll);
       // 'on' : case du plan de travail (ou tout le cube si « tout afficher ») ; 'far' : le reste.
-      const level = i === sel ? 'sel' : settings.showAll ? 'all' : inSlice || game.hint?.has(i) ? 'on' : 'far';
+      // Les cases en conflit restent toujours visibles, même hors du plan de travail,
+      // pour qu'on voie avec quelle case la valeur entre en conflit.
+      const level = i === sel ? 'sel' : settings.showAll ? 'all' : inSlice || game.hint?.has(i) || badSet.has(i) ? 'on' : 'far';
       mesh.material.color.copy(cellColor(i, isPeer));
       mesh.material.emissive.copy(i === sel ? C.sel : tmp.setHex(0));
       const op = {
