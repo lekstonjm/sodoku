@@ -6,6 +6,8 @@ Des sudokus en volume, dans le navigateur (Three.js, sans étape de build) :
 - **Cube 9×9×9** : chiffres 1 à 9, blocs 3×3, 729 cases.
 - **Tore 9×9** : une grille classique enroulée sur un tore, avec des blocs qui chevauchent la « couture ».
 
+**Jouer en ligne : <https://lekstonjm.github.io/sodoku/>**
+
 Option **couleurs** au lieu des chiffres. C'est une PWA : installable, jouable hors ligne,
 et la partie en cours est sauvegardée pour chaque forme.
 
@@ -76,5 +78,8 @@ add_header Cache-Control "no-cache";
 
 ## Déploiement
 
-Chaque push sur `main` est déployé automatiquement sur le Pi par un runner GitHub Actions
+- **GitHub Pages** : chaque push sur `main` publie le jeu sur
+  <https://lekstonjm.github.io/sodoku/> (`.github/workflows/pages.yml`). Dans les réglages
+  du dépôt (Settings → Pages), la source doit être « GitHub Actions ».
+- **Pi** : chaque push sur `main` est aussi déployé automatiquement sur le Pi par un runner GitHub Actions
 auto-hébergé (`.github/workflows/deploy.yml`), qui copie les fichiers dans `/var/www/sodoku`.
